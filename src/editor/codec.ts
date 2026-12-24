@@ -1,4 +1,5 @@
 import { SANDBOX_CHAPTER } from '../levels/chapters';
+import { LEVELS } from '../levels/levels';
 import type { HintText, LevelDef, Wall, Zone } from '../types';
 
 /*
@@ -274,8 +275,13 @@ function unpack(raw: unknown): LevelDef | null {
   if (portalX === null || portalY === null || radius === null || bandA === null || bandB === null) return null;
   if (!walls) return null;
 
-  const targetZoomMin = Math.min(bandA, bandB);
-  const targetZoomMax = Math.max(bandA, bandB);
+  let targetZoomMin = Math.min(bandA, bandB);
+  let targetZoomMax = Math.max(bandA, bandB);
+  if (targetZoomMin === targetZoomMax) {
+    // No player could hold one exact zoom, so open the band a little on both sides.
+    targetZoomMin = round(Math.max(LIMITS.zoomMin, targetZoomMin / 1.2));
+    targetZoomMax = round(Math.min(LIMITS.zoomMax, targetZoomMax * 1.2));
+  }
   const par = Array.isArray(d.r) ? d.r : [];
   const level: LevelDef = {
     id: '',
@@ -298,8 +304,8 @@ function unpack(raw: unknown): LevelDef | null {
     zones: list(d.o, unpackZone) ?? [],
     portal: { x: portalX, y: portalY, radius, targetZoomMin, targetZoomMax },
     hints: list(d.h, unpackHint) ?? [],
-    // Where the sandbox node sits, for the map view after leaving the level.
-    overworldPos: { x: 0, y: 300 },
+    // The sandbox's node, so leaving for the map lands on something.
+    overworldPos: { ...(LEVELS.find((l) => l.chapter === SANDBOX_CHAPTER)?.overworldPos ?? { x: 0, y: 0 }) },
   };
   level.id = `custom-${hash(JSON.stringify({ ...pack(level), n: '', u: '' }))}`;
   return level;
