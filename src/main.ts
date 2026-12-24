@@ -225,13 +225,13 @@ function overworldFrame(frame: FrameInput, dt: number, nowSec: number): void {
     enterProgress = 0;
   }
 
-  hud.updateOverworld(LEVELS, records, hovered ?? target);
+  hud.updateOverworld(LEVELS, records, chosen);
   renderer.renderOverworld(
     overworldCamera,
     LEVELS,
     CHAPTERS,
     records,
-    hovered?.id ?? null,
+    chosen?.id ?? null,
     enteringLevelId,
     enterProgress,
     overworldAnchorEffects,
