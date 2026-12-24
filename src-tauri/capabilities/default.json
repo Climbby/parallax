@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The game window gets only Tauri's core defaults (no files, no shell).",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

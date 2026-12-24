@@ -1,0 +1,22 @@
+[package]
+name = "parallax"
+version = "0.1.0"
+description = "PARALLAX desktop app"
+edition = "2021"
+
+[lib]
+name = "parallax_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.5", features = [] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
