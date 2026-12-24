@@ -1,0 +1,17 @@
+name = "parallax"
+main = "worker/src/index.ts"
+compatibility_date = "2025-12-01"
+workers_dev = false
+routes = [{ pattern = "parallax.guessitgame.me", custom_domain = true }]
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "parallax-community"
+database_id = "853fc2f0-c6ff-4266-864b-c2c8ba69515b"
+migrations_dir = "worker/migrations"
