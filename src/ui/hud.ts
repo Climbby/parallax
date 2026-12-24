@@ -10,7 +10,21 @@ export interface HudCallbacks {
   onTuningChange: (tuning: TuningConfig) => void;
   onResetTuning: () => void;
   onSelectLevel: (levelId: string) => void;
+  /** Editor controls stay hidden while the callback behind them is missing. */
+  onOpenEditor?: () => void;
+  onBackToEditor?: () => void;
+  /** Report the outcome with HudController.showShareResult(). */
+  onCopyShareLink?: () => void;
 }
+
+const TOUCH_HINT = '1 dedo = Puxar (Zoom In) · 2 dedos = Empurrar (Zoom Out)';
+const MOUSE_HINT = 'Clique Esq / Scroll ↑ = Puxar · Clique Dir / Scroll ↓ = Empurrar';
+const SHARE_LABEL = 'Partilhar Link';
+const SHARE_RESULT_MS = 2000;
+const SPEAKER_ICON =
+  '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.5v5h3l4 3.5V4L6 7.5z"/>' +
+  '<path class="icon-on" d="M13 7.5a3.5 3.5 0 0 1 0 5M15.3 5a7 7 0 0 1 0 10"/>' +
+  '<path class="icon-off" d="m13 8 4 4m0-4-4 4"/></svg>';
 
 /** Clicks this soon after the victory panel appears were aimed at the game. */
 const VICTORY_CLICK_GUARD_MS = 350;
@@ -131,28 +145,43 @@ interface LevelButton {
 
 export class HudController {
   private readonly callbacks: HudCallbacks;
+  private readonly mount: HTMLElement;
+  private readonly controlHint: string;
   private mode: AppMode | null = null;
+
+  // Custom levels
+  private custom: 'editor' | 'shared' | null = null;
+  private readonly customBar = el('div', 'custom-bar');
+  private readonly editorButtons: HTMLButtonElement[] = [];
+  private shareLabels: Text[] = [];
+  private shareTimer = 0;
 
   // Playing
   private readonly playing = el('div', 'hud');
   private readonly levelName = new Text(el('div', 'hud-name'));
   private readonly levelSubtitle = new Text(el('div', 'hud-subtitle'));
   private readonly zoomStat = new Stat('Zoom');
-  private readonly portalStat = new Stat('Portal', 'stat stat-extra');
+  private readonly portalStat = new Stat('Portal');
   private readonly timeStat = new Stat('Tempo');
   private readonly actionStat = new Stat('Ações');
-  private readonly bestStat = new Stat('Melhor', 'stat stat-extra');
-  private readonly muteLabel = new Text(el('span', '', 'Som ligado'));
+  private readonly bestStat = new Stat('Melhor', 'stat stat-best');
+  private readonly muteLabel = new Text(el('span', 'btn-text', 'Som ligado'));
+  private readonly muteButton = button('btn btn-quiet btn-mute', '', () => this.callbacks.onToggleMute());
+  private readonly playMapButton = button('btn', 'Mapa', () => this.callbacks.onOpenMap(), 'Esc');
+  private readonly playHint = el('div', 'hud-hint');
   private shownLevel: LevelDef | null = null;
 
   // Overworld
   private readonly overworld = el('div', 'hud');
   private readonly mapTitle = new Text(el('div', 'hud-name', 'PARALLAX'));
   private readonly mapSubtitle = new Text(el('div', 'hud-subtitle'));
-  private readonly mapDone = new Stat('Concluídos');
-  private readonly mapTime = new Stat('Melhor tempo', 'stat stat-extra');
-  private readonly mapActions = new Stat('Menos ações', 'stat stat-extra');
-  private readonly picker = el('div', 'hud-actions level-picker');
+  private readonly mapTime = new Stat('Melhor tempo');
+  private readonly mapActions = new Stat('Menos ações');
+  private readonly picker = el('div', 'level-picker');
+  private readonly pickerLabel = new Text(el('span', '', 'Níveis'));
+  private readonly pickerToggle = button('btn', '', () => this.setPickerOpen(this.picker.hidden));
+  /** done * 1000 + total, as last written in the toggle. */
+  private pickerCount = -1;
   private pickerLevels: LevelDef[] | null = null;
   private levelButtons: LevelButton[] = [];
   /** Level whose picker button is under the mouse. */
@@ -160,6 +189,10 @@ export class HudController {
 
   // Tuning
   private readonly drawer = el('div', 'drawer');
+  private readonly drawerBody = el('div', 'drawer-body');
+  private readonly drawerToggle = button('drawer-toggle', 'Afinar', () =>
+    this.setDrawerOpen(this.drawer.dataset.open !== 'true'),
+  );
   private readonly sliders = new Map<NumberKey, { input: HTMLInputElement; output: Text; spec: SliderSpec }>();
   private readonly toggles = new Map<ToggleKey, HTMLInputElement>();
   private dragging: HTMLInputElement | null = null;
@@ -173,7 +206,10 @@ export class HudController {
     this.callbacks = callbacks;
     const mount = root ?? document.getElementById('hud-root');
     if (!mount) throw new Error('#hud-root not found');
+    this.mount = mount;
     mount.lang = 'pt-PT';
+    const touch = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+    this.controlHint = touch ? TOUCH_HINT : MOUSE_HINT;
 
     this.buildPlaying();
     this.buildOverworld();
@@ -189,17 +225,99 @@ export class HudController {
     mount.addEventListener('click', (e) => {
       if (e.detail > 0 && document.activeElement instanceof HTMLElement) document.activeElement.blur();
     });
+    window.addEventListener('pointerdown', this.onOutsidePointer, { capture: true, passive: true });
+    window.addEventListener('keydown', this.onEscape, { capture: true });
   }
+
+  /** The level panel gives way as soon as the player touches anything else. */
+  private readonly onOutsidePointer = (e: PointerEvent): void => {
+    if (this.picker.hidden) return;
+    const path = e.composedPath();
+    if (!path.includes(this.picker) && !path.includes(this.pickerToggle)) this.setPickerOpen(false);
+  };
+
+  private readonly onEscape = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || this.picker.hidden) return;
+    // Escape inside another dialog, such as the problem report, belongs to that dialog.
+    const target = e.target as Node | null;
+    if (target !== document.body && !this.mount.contains(target)) return;
+    e.preventDefault();
+    const hadFocus = this.picker.contains(document.activeElement);
+    this.setPickerOpen(false);
+    if (hadFocus) this.pickerToggle.focus();
+  };
 
   // -------------------------------------------------------------- Modes
 
   setMode(mode: AppMode): void {
     this.hideVictory();
+    if (mode !== 'playing') this.setCustomMode(false, false);
     if (mode === this.mode) return;
     this.mode = mode;
-    this.pointedLevel = null;
+    this.setPickerOpen(false);
     this.playing.hidden = mode !== 'playing';
     this.overworld.hidden = mode !== 'overworld';
+    // Tuning only makes sense where there is something to zoom.
+    this.drawer.hidden = this.playing.hidden && this.overworld.hidden;
+  }
+
+  // -------------------------------------------------------------- Custom levels
+
+  /**
+   * Shows the bar for a level that is not part of the campaign. `fromEditor` is a playtest;
+   * otherwise it came from a shared link. Leaving the 'playing' mode turns it off.
+   */
+  setCustomMode(isCustom: boolean, fromEditor: boolean): void {
+    // The editor may have changed the level in place, so its name is read again.
+    this.shownLevel = null;
+    const next = !isCustom ? null : fromEditor ? 'editor' : 'shared';
+    if (next === this.custom) return;
+    this.custom = next;
+
+    const { onOpenEditor, onBackToEditor, onCopyShareLink, onOpenMap } = this.callbacks;
+    this.resetShareLabels();
+    this.shareLabels = [];
+    const items: HTMLElement[] = [];
+    if (next === 'editor') {
+      if (onBackToEditor) items.push(button('btn', 'Voltar ao Editor', () => onBackToEditor()));
+      if (onCopyShareLink) items.push(this.shareButton('btn', onCopyShareLink));
+    } else if (next === 'shared') {
+      if (onOpenEditor) items.push(button('btn', 'Abrir no Editor', () => onOpenEditor()));
+      items.push(button('btn', 'Mapa', () => onOpenMap()));
+    }
+    this.customBar.replaceChildren(...items);
+    this.customBar.hidden = items.length === 0;
+    this.mount.classList.toggle('has-custom-bar', items.length > 0);
+    this.playMapButton.hidden = next === 'shared';
+    for (const node of this.editorButtons) node.hidden = !onOpenEditor || next !== null;
+  }
+
+  /** Call once the clipboard write settles; the share button says how it went. */
+  showShareResult(copied: boolean): void {
+    this.resetShareLabels();
+    for (const label of this.shareLabels) label.set(copied ? 'Link copiado' : 'Não copiado');
+    this.shareTimer = window.setTimeout(() => this.resetShareLabels(), SHARE_RESULT_MS);
+  }
+
+  private resetShareLabels(): void {
+    window.clearTimeout(this.shareTimer);
+    for (const label of this.shareLabels) label.set(SHARE_LABEL);
+  }
+
+  private shareButton(className: string, onShare: () => void): HTMLButtonElement {
+    const label = new Text(el('span', '', SHARE_LABEL));
+    label.node.setAttribute('aria-live', 'polite');
+    this.shareLabels.push(label);
+    const node = button(`${className} btn-share`, '', () => onShare());
+    node.append(label.node);
+    return node;
+  }
+
+  private editorButton(): HTMLButtonElement {
+    const node = button('btn btn-editor', 'Editor', () => this.callbacks.onOpenEditor?.());
+    node.hidden = !this.callbacks.onOpenEditor;
+    this.editorButtons.push(node);
+    return node;
   }
 
   // -------------------------------------------------------------- Playing
@@ -208,7 +326,7 @@ export class HudController {
     const level = state.levelDef;
     if (level !== this.shownLevel) {
       this.shownLevel = level;
-      this.levelName.set(level.chapter === SANDBOX_CHAPTER ? level.name : `${level.id}  ${level.name}`);
+      this.levelName.set(this.custom || level.chapter === SANDBOX_CHAPTER ? level.name : `${level.id}  ${level.name}`);
       this.levelSubtitle.set(level.subtitle);
       this.portalStat.invalidate();
       this.actionStat.invalidate();
@@ -228,35 +346,56 @@ export class HudController {
 
     const best = record?.completed ? record : undefined;
     this.bestStat.show(best !== undefined);
+    // Whoever has finished the level knows the controls.
+    if (this.playHint.hidden !== (best !== undefined)) this.playHint.hidden = best !== undefined;
     if (best) this.bestStat.set(toTenths(best.bestTime), formatSeconds);
     this.syncTuning(tuning);
   }
 
   private buildPlaying(): void {
-    const { onRestart, onOpenMap, onToggleMute } = this.callbacks;
-    const mute = button('btn btn-quiet', '', () => onToggleMute());
-    mute.append(this.muteLabel.node, el('span', 'kbd', 'M'));
+    this.muteButton.innerHTML = SPEAKER_ICON;
+    this.muteButton.append(this.muteLabel.node, el('span', 'kbd', 'M'));
+    this.playHint.textContent = this.controlHint;
+    this.customBar.hidden = true;
     this.bestStat.show(false);
 
     this.playing.append(
-      el('div', 'hud-level', '', this.levelName.node, this.levelSubtitle.node),
       el(
         'div',
-        'hud-stats',
+        'hud-bar',
         '',
-        this.zoomStat.root,
-        this.portalStat.root,
-        this.timeStat.root,
-        this.actionStat.root,
-        this.bestStat.root,
+        el('div', 'hud-level', '', this.levelName.node, this.levelSubtitle.node),
+        this.customBar,
+        el(
+          'div',
+          'hud-side',
+          '',
+          el(
+            'div',
+            'hud-stats',
+            '',
+            this.zoomStat.root,
+            this.portalStat.root,
+            this.timeStat.root,
+            this.actionStat.root,
+            this.bestStat.root,
+          ),
+          this.editorButton(),
+        ),
       ),
       el(
         'div',
-        'hud-actions',
+        'hud-bottom',
         '',
-        button('btn', 'Recomeçar', () => onRestart(), 'R'),
-        button('btn', 'Mapa', () => onOpenMap(), 'Esc'),
-        mute,
+        this.playHint,
+        el(
+          'div',
+          'hud-actions',
+          '',
+          button('btn', 'Recomeçar', () => this.callbacks.onRestart(), 'R'),
+          this.playMapButton,
+          this.muteButton,
+        ),
       ),
     );
   }
@@ -288,8 +427,12 @@ export class HudController {
     }
 
     this.mapTitle.set(level ? level.name : 'PARALLAX');
-    this.mapSubtitle.set(level ? level.subtitle : 'Clique esq. aproxima, dir. afasta. Entra num nó para jogar.');
-    this.mapDone.set(done * 1000 + total, () => `${done}/${total}`);
+    this.mapSubtitle.set(level ? level.subtitle : 'Aproxima-te de um nó para jogar');
+    const count = done * 1000 + total;
+    if (count !== this.pickerCount) {
+      this.pickerCount = count;
+      this.pickerLabel.set(`Níveis (${done}/${total})`);
+    }
 
     const record = level ? records[level.id] : undefined;
     const best = record?.completed ? record : undefined;
@@ -304,11 +447,47 @@ export class HudController {
   private buildOverworld(): void {
     this.mapTime.show(false);
     this.mapActions.show(false);
+    this.picker.id = 'level-picker';
+    this.picker.hidden = true;
+    this.picker.setAttribute('role', 'group');
+    this.picker.setAttribute('aria-label', 'Níveis');
+    this.pickerToggle.append(this.pickerLabel.node);
+    this.pickerToggle.setAttribute('aria-controls', this.picker.id);
+    this.pickerToggle.setAttribute('aria-expanded', 'false');
+
     this.overworld.append(
-      el('div', 'hud-level', '', this.mapTitle.node, this.mapSubtitle.node),
-      el('div', 'hud-stats', '', this.mapTime.root, this.mapActions.root, this.mapDone.root),
-      this.picker,
+      el(
+        'div',
+        'hud-bar',
+        '',
+        el('div', 'hud-level', '', this.mapTitle.node, this.mapSubtitle.node),
+        el(
+          'div',
+          'hud-side',
+          '',
+          el('div', 'hud-stats', '', this.mapTime.root, this.mapActions.root),
+          this.editorButton(),
+        ),
+      ),
+      el(
+        'div',
+        'hud-bottom',
+        '',
+        this.picker,
+        el('div', 'hud-hint', this.controlHint),
+        el('div', 'hud-actions', '', this.pickerToggle),
+      ),
     );
+  }
+
+  private setPickerOpen(open: boolean): void {
+    // A button that disappears under the mouse never reports the mouse leaving.
+    this.pointedLevel = null;
+    if (open === !this.picker.hidden) return;
+    if (open) this.setDrawerOpen(false);
+    this.picker.hidden = !open;
+    this.mount.classList.toggle('has-picker', open);
+    this.pickerToggle.setAttribute('aria-expanded', String(open));
   }
 
   private buildPicker(levels: LevelDef[]): void {
@@ -323,7 +502,10 @@ export class HudController {
       const row = el('div', 'level-group-row');
       for (const level of own) {
         const text = chapter.id === SANDBOX_CHAPTER ? 'Livre' : String(level.indexInChapter);
-        const node = button('btn btn-level', text, () => this.callbacks.onSelectLevel(level.id));
+        const node = button('btn btn-level', text, () => {
+          this.setPickerOpen(false);
+          this.callbacks.onSelectLevel(level.id);
+        });
         node.setAttribute('aria-label', levelLabel(level, false));
         node.addEventListener('pointerenter', () => (this.pointedLevel = level));
         node.addEventListener('pointerleave', () => {
@@ -349,7 +531,7 @@ export class HudController {
     parActions: boolean,
     isFinalLevel: boolean,
   ): void {
-    const { onRestart, onOpenMap, onNextLevel } = this.callbacks;
+    const { onRestart, onOpenMap, onNextLevel, onOpenEditor, onBackToEditor, onCopyShareLink } = this.callbacks;
     const act = (run: () => void) => (e: MouseEvent) => {
       if (e.detail > 0 && performance.now() - this.victoryShownAt < VICTORY_CLICK_GUARD_MS) return;
       this.hideVictory();
@@ -357,23 +539,35 @@ export class HudController {
     };
     const sandbox = level.chapter === SANDBOX_CHAPTER;
     const last = isFinalLevel || sandbox;
+    const finale = isFinalLevel && !sandbox && !this.custom;
 
     const actionsRow = el('div', 'overlay-actions');
-    if (last) {
-      actionsRow.append(button('btn btn-primary', 'Voltar ao mapa', act(onOpenMap)));
+    if (this.custom === 'editor') {
+      if (onBackToEditor) actionsRow.append(button('btn btn-primary', 'Voltar ao Editor', act(onBackToEditor)));
+      actionsRow.append(button('btn', 'Repetir', act(onRestart)));
+      if (onCopyShareLink) {
+        // Only the copy in the bar outlives this panel.
+        this.shareLabels.length = Math.min(this.shareLabels.length, 1);
+        actionsRow.append(this.shareButton('btn btn-quiet', onCopyShareLink));
+      }
+    } else if (this.custom === 'shared') {
+      actionsRow.append(button('btn btn-primary', 'Repetir', act(onRestart)));
+      if (onOpenEditor) actionsRow.append(button('btn', 'Abrir no Editor', act(onOpenEditor)));
+      actionsRow.append(button('btn btn-quiet', 'Mapa', act(onOpenMap)));
     } else {
-      actionsRow.append(button('btn btn-primary', 'Próximo', act(onNextLevel), 'Espaço'));
+      if (last) actionsRow.append(button('btn btn-primary', 'Voltar ao mapa', act(onOpenMap)));
+      else actionsRow.append(button('btn btn-primary', 'Próximo', act(onNextLevel), 'Espaço'));
+      actionsRow.append(button('btn', 'Repetir', act(onRestart)));
+      if (!last) actionsRow.append(button('btn btn-quiet', 'Mapa', act(onOpenMap)));
     }
-    actionsRow.append(button('btn', 'Repetir', act(onRestart)));
-    if (!last) actionsRow.append(button('btn btn-quiet', 'Mapa', act(onOpenMap)));
 
     this.victory.replaceChildren(
       el(
         'div',
         'overlay-panel',
         '',
-        el('h2', 'overlay-title', isFinalLevel && !sandbox ? 'Chegaste ao centro' : level.name),
-        el('p', 'overlay-subtitle', isFinalLevel && !sandbox ? 'Campanha concluída' : 'Nível concluído'),
+        el('h2', 'overlay-title', finale ? 'Chegaste ao centro' : level.name),
+        el('p', 'overlay-subtitle', finale ? 'Campanha concluída' : 'Nível concluído'),
         el(
           'div',
           'result-list',
@@ -408,7 +602,10 @@ export class HudController {
     for (const [key, input] of this.toggles) {
       if (!old || old[key] !== next[key]) input.checked = next[key];
     }
-    if (!old || old.muted !== next.muted) this.muteLabel.set(next.muted ? 'Som desligado' : 'Som ligado');
+    if (!old || old.muted !== next.muted) {
+      this.muteLabel.set(next.muted ? 'Som desligado' : 'Som ligado');
+      this.muteButton.classList.toggle('is-muted', next.muted);
+    }
   }
 
   private changeTuning(change: Partial<TuningConfig>): void {
@@ -419,7 +616,7 @@ export class HudController {
   }
 
   private buildDrawer(): void {
-    const body = el('div', 'drawer-body');
+    const body = this.drawerBody;
     body.id = 'tuning-drawer';
     body.inert = true;
 
@@ -453,16 +650,17 @@ export class HudController {
     }
     body.append(button('btn drawer-reset', 'Repor padrões', () => this.callbacks.onResetTuning()));
 
-    const toggle = button('drawer-toggle', 'Afinar', () => {
-      const open = this.drawer.dataset.open !== 'true';
-      this.drawer.dataset.open = String(open);
-      toggle.setAttribute('aria-expanded', String(open));
-      body.inert = !open;
-    });
-    toggle.setAttribute('aria-expanded', 'false');
-    toggle.setAttribute('aria-controls', body.id);
+    this.drawerToggle.setAttribute('aria-expanded', 'false');
+    this.drawerToggle.setAttribute('aria-controls', body.id);
     this.drawer.dataset.open = 'false';
-    this.drawer.append(toggle, body);
+    this.drawer.append(this.drawerToggle, body);
+  }
+
+  private setDrawerOpen(open: boolean): void {
+    if (open) this.setPickerOpen(false);
+    this.drawer.dataset.open = String(open);
+    this.drawerToggle.setAttribute('aria-expanded', String(open));
+    this.drawerBody.inert = !open;
   }
 }
 

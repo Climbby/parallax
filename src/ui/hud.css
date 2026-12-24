@@ -1,27 +1,42 @@
-/* Overworld level picker and drawer footer. Everything else comes from src/style.css. */
+/* Level panel, custom level bar and small HUD parts. The base comes from src/style.css. */
 
-/* Wraps early enough to stay out of the report button's corner. */
+/* Level panel: opens above its button, so the report button's corner stays clear. */
 .level-picker {
-  max-width: calc(100% - var(--edge) * 2 - 168px);
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 12px 24px;
+  display: grid;
+  gap: 6px;
+  max-width: 100%;
+  /* Leaves the top bar, the controls line and the button row visible. */
+  max-height: calc(100vh - var(--top) - var(--bottom) - var(--control) - 104px);
+  max-height: calc(100dvh - var(--top) - var(--bottom) - var(--control) - 104px);
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--surface);
+  touch-action: pan-y;
+}
+
+.level-group {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
 }
 
 .level-group-name {
-  margin-bottom: 6px;
   color: var(--dim);
   font-size: 12px;
 }
 
 .level-group-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
-.btn-level {
-  min-width: 40px;
-  padding: 0 12px;
+.btn.btn-level {
+  min-width: 42px;
+  padding: 0 8px;
   font-family: var(--mono);
 }
 
@@ -34,17 +49,103 @@
   background: var(--raise);
 }
 
+/* Custom level bar */
+.custom-bar {
+  grid-row: 1;
+  grid-column: 2;
+  justify-self: center;
+  display: flex;
+}
+
+.custom-bar .btn + .btn {
+  margin-left: -1px;
+}
+
+.custom-bar .btn:focus-visible {
+  z-index: 1;
+}
+
+/* Wide enough for every label it shows, so nothing moves when it changes. */
+.btn-share {
+  min-width: 126px;
+}
+
+/* The icon replaces the text on phones; elsewhere the text is enough. */
+.icon {
+  display: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.btn-mute:not(.is-muted) .icon-off,
+.btn-mute.is-muted .icon-on {
+  display: none;
+}
+
 .drawer-reset {
   width: 100%;
   margin-top: 20px;
 }
 
-@media (max-width: 760px) {
-  .stat-extra {
-    display: none;
+@media (max-width: 1279px) {
+  .custom-bar {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 768px) {
+  .custom-bar {
+    grid-row: 3;
   }
 
   .level-picker {
-    gap: 8px 16px;
+    width: 100%;
+  }
+
+  /* Five levels fit on one row from 360px up. */
+  .level-group {
+    grid-template-columns: 86px minmax(0, 1fr);
+  }
+
+  .btn.btn-level {
+    min-width: 40px;
+  }
+
+  /* The panel takes the full width, so the Afinar tab would sit on top of it. */
+  #hud-root.has-picker .drawer {
+    display: none;
+  }
+}
+
+/* Lying down there is width to spare and no height. */
+@media (min-width: 640px) and (max-height: 480px) {
+  .level-picker {
+    grid-template-columns: auto auto;
+    gap: 4px 24px;
+    padding: 8px 12px;
+  }
+}
+
+@media (max-width: 768px), (max-height: 480px) {
+  .icon {
+    display: block;
+  }
+
+  .btn.btn-mute {
+    min-width: var(--control);
+    padding: 0;
+  }
+
+  /* Still read out by screen readers. */
+  .btn-mute .btn-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }

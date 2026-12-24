@@ -4,10 +4,15 @@
   the "Report a problem" button, so nothing here is placed there.
 
   .hud                         level HUD, full-screen frame
-    .hud-level                 top left: .hud-name + .hud-subtitle
-    .hud-stats                 top right: several .stat
-      .stat                    .stat-label + .stat-value (add .is-over past par)
-    .hud-actions               bottom left: row of .btn
+    .hud-bar                   top row; on phones it becomes stacked rows
+      .hud-level               .hud-name + .hud-subtitle
+      .custom-bar              centre: buttons for a custom level (hud.css)
+      .hud-side                right: .hud-stats + .btn-editor
+        .stat                  .stat-label + .stat-value (add .is-over past par)
+    .hud-bottom                bottom left column
+      .level-picker            level panel, opened by its button (hud.css)
+      .hud-hint                one line with the controls
+      .hud-actions             row of .btn, never as wide as the report button's corner
   .drawer[data-open="true"]    tuning drawer, right edge; closed without data-open="true"
     .drawer-toggle             always visible tab; set aria-expanded
     .drawer-body               scrolls; give it `inert` while closed
@@ -37,7 +42,15 @@
   --font: Inter, 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   --mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
   --edge: 24px;
+  /* The edge plus whatever a notch or home bar takes. */
+  --top: calc(var(--edge) + env(safe-area-inset-top, 0px));
+  --right: calc(var(--edge) + env(safe-area-inset-right, 0px));
+  --bottom: calc(var(--edge) + env(safe-area-inset-bottom, 0px));
+  --left: calc(var(--edge) + env(safe-area-inset-left, 0px));
+  --control: 40px;
   --drawer-w: 300px;
+  /* From the top edge to the Afinar tab, below everything in .hud-bar. */
+  --drawer-gap: 72px;
 }
 
 *,
@@ -88,7 +101,7 @@ body {
   -webkit-user-select: none;
 }
 
-#hud-root :is(button, input, a, label, .drawer-body, .overlay) {
+#hud-root :is(button, input, a, label, .drawer-body, .level-picker, .overlay) {
   pointer-events: auto;
 }
 
@@ -106,11 +119,34 @@ body {
   inset: 0;
 }
 
-.hud-level {
+.hud-bar {
   position: absolute;
-  top: var(--edge);
-  left: var(--edge);
-  max-width: 40vw;
+  top: var(--top);
+  right: var(--right);
+  left: var(--left);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  align-items: start;
+  gap: 12px 24px;
+}
+
+.hud-level {
+  grid-column: 1;
+  min-width: 0;
+}
+
+.hud-name,
+.hud-subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-side {
+  grid-column: 3;
+  display: flex;
+  justify-content: flex-end;
+  gap: 24px;
 }
 
 .hud-name {
@@ -123,9 +159,6 @@ body {
 }
 
 .hud-stats {
-  position: absolute;
-  top: var(--edge);
-  right: var(--edge);
   display: flex;
   gap: 24px;
 }
@@ -149,10 +182,23 @@ body {
   color: var(--bad);
 }
 
-.hud-actions {
+.hud-bottom {
   position: absolute;
-  bottom: var(--edge);
-  left: var(--edge);
+  right: var(--right);
+  bottom: var(--bottom);
+  left: var(--left);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.hud-hint {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.hud-actions {
   display: flex;
   gap: 8px;
 }
@@ -163,14 +209,16 @@ body {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 40px;
+  min-height: var(--control);
   padding: 0 16px;
   border: 1px solid var(--line-strong);
   border-radius: 2px;
   background: var(--surface);
   color: var(--text);
   font: 500 14px/1 var(--font);
+  white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .btn:hover {
@@ -215,11 +263,16 @@ body {
 .drawer {
   position: absolute;
   z-index: 1;
-  top: 96px;
+  top: calc(var(--top) + var(--drawer-gap));
   right: 0;
-  bottom: 84px;
-  width: var(--drawer-w);
-  transform: translateX(100%);
+  bottom: calc(var(--bottom) + 60px);
+  width: calc(var(--drawer-w) + env(safe-area-inset-right, 0px));
+  /* Closed, the tab still clears a notch on the right. */
+  transform: translateX(calc(100% - env(safe-area-inset-right, 0px)));
+}
+
+.drawer[data-open='false'] .drawer-body {
+  visibility: hidden;
 }
 
 .drawer[data-open='true'] {
@@ -230,7 +283,7 @@ body {
   position: absolute;
   top: 0;
   right: 100%;
-  min-height: 40px;
+  min-height: var(--control);
   padding: 0 12px;
   border: 1px solid var(--line);
   border-right: 0;
@@ -248,7 +301,7 @@ body {
 
 .drawer-body {
   max-height: 100%;
-  padding: 16px;
+  padding: 16px calc(16px + env(safe-area-inset-right, 0px)) 16px 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--line);
@@ -299,7 +352,7 @@ body {
   inset: 0;
   z-index: 2;
   display: grid;
-  place-items: center;
+  place-items: safe center;
   padding: var(--edge);
   overflow-y: auto;
   touch-action: pan-y;
@@ -387,25 +440,82 @@ body {
   margin-top: 24px;
 }
 
-@media (max-width: 640px) {
+/* A custom level's bar moves to its own row when the stats leave no room beside it. */
+@media (max-width: 1279px) {
+  #hud-root.has-custom-bar {
+    --drawer-gap: 116px;
+  }
+}
+
+/* Phones, either way up */
+@media (max-width: 768px), (max-height: 480px) {
   :root {
     --edge: 16px;
+    --control: 44px;
     --drawer-w: min(300px, calc(100vw - 88px));
+    --drawer-gap: 56px;
+  }
+
+  .kbd {
+    display: none;
+  }
+
+  .hud-hint {
+    font-size: 12px;
+  }
+
+  .hud-bottom {
+    gap: 8px;
+  }
+
+  .btn {
+    padding: 0 12px;
+  }
+
+  .overlay-panel {
+    padding: 24px;
+  }
+}
+
+@media (max-width: 768px) {
+  :root {
+    --drawer-gap: 100px;
+  }
+
+  #hud-root.has-custom-bar {
+    --drawer-gap: 152px;
+  }
+
+  .hud-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+
+  /* Its children join the bar's grid: name and Editor, then the stats. */
+  .hud-side {
+    display: contents;
+  }
+
+  .hud-level {
+    min-height: var(--control);
   }
 
   .hud-stats {
-    gap: 12px;
+    grid-row: 2;
+    grid-column: 1 / -1;
+    gap: 20px;
   }
 
   .stat {
     min-width: 48px;
+    text-align: left;
   }
 
   .stat-value {
     font-size: 15px;
   }
 
-  .overlay-panel {
-    padding: 24px;
+  .stat-best {
+    display: none;
   }
 }
