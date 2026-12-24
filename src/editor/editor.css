@@ -1,0 +1,389 @@
+/*
+  Level editor. Colours, fonts and .btn come from src/style.css.
+  The bottom-right corner belongs to the "Report a problem" button: on desktop nothing
+  reaches it, and on phones the tool bar sits above it.
+*/
+
+.ped {
+  --ped-surface: #0b0f1a;
+  --ped-raise: #141b2b;
+  --ped-line: #263043;
+  --ped-active: #22d3ee;
+  --ped-tools-w: 136px;
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  color: var(--text);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* The game HUD gives way while the editor is open. */
+#hud-root.ped-open > :not(.ped) {
+  display: none !important;
+}
+
+.ped-stage {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.ped :is(button, input, label, .ped-tools, .ped-toast) {
+  pointer-events: auto;
+}
+
+/* :is(#hud-root, ...) only raises the weight above the focus rule in style.css. */
+:is(#hud-root, body) .ped :focus-visible {
+  outline: 2px solid var(--ped-active);
+  outline-offset: 2px;
+}
+
+.ped-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+/* Top: name and actions, then the selected item's properties. */
+.ped-top {
+  position: absolute;
+  top: var(--edge);
+  left: var(--edge);
+  right: var(--edge);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ped-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ped-name {
+  width: 280px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--ped-line);
+  border-radius: 2px;
+  background: var(--ped-surface);
+  color: var(--text);
+  font: 600 16px/1 var(--font);
+}
+
+.ped-name::placeholder {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.ped-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ped-btn:not(.btn-primary) {
+  border-color: var(--ped-line);
+  background: var(--ped-surface);
+}
+
+.ped-btn:not(.btn-primary):hover {
+  background: var(--ped-raise);
+}
+
+.ped-inspector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: calc(var(--ped-tools-w) + 8px);
+}
+
+.ped-title {
+  padding: 0 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ped-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ped-line);
+  border-radius: 2px;
+  background: var(--ped-surface);
+  color: var(--text);
+  font: 500 13px/1 var(--font);
+  white-space: nowrap;
+}
+
+label.ped-pill {
+  padding-right: 0;
+  cursor: text;
+}
+
+label.ped-pill:focus-within {
+  border-color: var(--ped-active);
+}
+
+.ped-pill-label {
+  color: var(--dim);
+}
+
+.ped-pill-input {
+  box-sizing: content-box;
+  height: 100%;
+  padding: 0 12px 0 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: 500 13px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+/* The pill's own border shows focus. */
+:is(#hud-root, body) .ped .ped-pill-input:focus-visible {
+  outline: none;
+}
+
+.ped-pill-input::-webkit-inner-spin-button,
+.ped-pill-input::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.ped-pill-button {
+  cursor: pointer;
+}
+
+.ped-pill-button:hover {
+  background: var(--ped-raise);
+}
+
+.ped-danger {
+  color: var(--bad);
+}
+
+/* Tools */
+.ped-tools {
+  position: absolute;
+  top: calc(var(--edge) + 48px);
+  left: var(--edge);
+  display: flex;
+  flex-direction: column;
+  width: var(--ped-tools-w);
+  max-height: calc(100% - var(--edge) * 2 - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  border: 1px solid var(--ped-line);
+  border-radius: 2px;
+  background: var(--ped-surface);
+}
+
+.ped-tools::-webkit-scrollbar {
+  display: none;
+}
+
+.ped-tool {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--dim);
+  font: 500 13px/1 var(--font);
+  cursor: pointer;
+}
+
+.ped-tool .ped-icon {
+  color: var(--tool);
+}
+
+.ped-tool:hover {
+  background: var(--ped-raise);
+  color: var(--text);
+}
+
+.ped-tool[aria-pressed='true'] {
+  border-color: var(--ped-active);
+  background: var(--ped-raise);
+  color: var(--text);
+}
+
+:is(#hud-root, body) .ped :is(.ped-tool, .ped-tile):focus-visible {
+  outline-offset: -3px;
+}
+
+/* View controls, bottom left */
+.ped-view {
+  position: absolute;
+  bottom: var(--edge);
+  left: var(--edge);
+  display: flex;
+}
+
+.ped-tile {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 9px;
+  border: 1px solid var(--ped-line);
+  border-radius: 0;
+  background: var(--ped-surface);
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.ped-tile + .ped-tile {
+  margin-left: -1px;
+}
+
+.ped-tile:hover:enabled {
+  background: var(--ped-raise);
+  color: var(--text);
+}
+
+.ped-tile:disabled {
+  color: var(--line-strong);
+  cursor: default;
+}
+
+.ped-tile[aria-pressed='true'] {
+  z-index: 1;
+  border-color: var(--ped-active);
+  color: var(--text);
+}
+
+.ped-zoom {
+  min-width: 5ch;
+  font: 500 13px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Toast */
+.ped-toast {
+  position: absolute;
+  bottom: var(--edge);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--ped-active);
+  border-radius: 2px;
+  background: var(--ped-surface);
+  font-weight: 500;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.ped-link {
+  min-width: 0;
+  width: 200px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--ped-line);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 12px/1 var(--mono);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.ped-offscreen {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+}
+
+/* Phones: tools become one scrolling row above the report button. */
+@media (max-width: 760px) {
+  .ped-name,
+  .ped-actions {
+    width: 100%;
+  }
+
+  .ped-btn {
+    flex: 1 1 auto;
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+
+  .ped-inspector {
+    flex-wrap: nowrap;
+    margin: 0 calc(var(--edge) * -1);
+    padding: 0 var(--edge);
+    overflow-x: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    pointer-events: auto;
+    touch-action: pan-x;
+  }
+
+  .ped-inspector::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ped-pill {
+    height: 40px;
+  }
+
+  /* 16px keeps iOS from zooming the page when a field is focused. */
+  .ped-pill-input {
+    font-size: 16px;
+  }
+
+  .ped-tools {
+    top: auto;
+    right: var(--edge);
+    bottom: 84px;
+    flex-direction: row;
+    width: auto;
+    overflow: auto hidden;
+    touch-action: pan-x;
+  }
+
+  .ped-tool {
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    width: 72px;
+    height: 54px;
+    padding: 0;
+    font-size: 11px;
+  }
+
+  .ped-toast {
+    bottom: 152px;
+    max-width: calc(100% - var(--edge) * 2);
+  }
+
+  .ped-wide-only {
+    display: none;
+  }
+}
