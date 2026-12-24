@@ -1,0 +1,50 @@
+/* Overworld level picker and drawer footer. Everything else comes from src/style.css. */
+
+/* Wraps early enough to stay out of the report button's corner. */
+.level-picker {
+  max-width: calc(100% - var(--edge) * 2 - 168px);
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 24px;
+}
+
+.level-group-name {
+  margin-bottom: 6px;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.level-group-row {
+  display: flex;
+  gap: 4px;
+}
+
+.btn-level {
+  min-width: 40px;
+  padding: 0 12px;
+  font-family: var(--mono);
+}
+
+.btn-level.is-done {
+  border-bottom: 3px solid var(--chapter);
+}
+
+.btn-level.is-current {
+  border-color: var(--chapter);
+  background: var(--raise);
+}
+
+.drawer-reset {
+  width: 100%;
+  margin-top: 20px;
+}
+
+@media (max-width: 760px) {
+  .stat-extra {
+    display: none;
+  }
+
+  .level-picker {
+    gap: 8px 16px;
+  }
+}
