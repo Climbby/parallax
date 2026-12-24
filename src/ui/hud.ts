@@ -10,6 +10,7 @@ export interface HudCallbacks {
   onTuningChange: (tuning: TuningConfig) => void;
   onResetTuning: () => void;
   onSelectLevel: (levelId: string) => void;
+  onOpenCommunity?: () => void;
   /** Editor controls stay hidden while the callback behind them is missing. */
   onOpenEditor?: () => void;
   onBackToEditor?: () => void;
@@ -17,6 +18,19 @@ export interface HudCallbacks {
   onCopyShareLink?: () => void;
 }
 
+/** What the victory panel adds for a community level. */
+export interface CommunityVictory {
+  id: string;
+  liked: boolean;
+  likes: number;
+  isNewWr?: boolean;
+  wrTime?: number | null;
+  wrHolder?: string | null;
+  onToggleLike: () => void;
+  onBackToCommunity: () => void;
+}
+
+const NOTICE_MS = 5000;
 const TOUCH_HINT = '1 dedo = Puxar (Zoom In) · 2 dedos = Empurrar (Zoom Out)';
 const MOUSE_HINT = 'Clique Esq / Scroll ↑ = Puxar · Clique Dir / Scroll ↓ = Empurrar';
 const SHARE_LABEL = 'Partilhar Link';
@@ -201,6 +215,21 @@ export class HudController {
   // Victory
   private readonly victory = el('div', 'overlay overlay-victory');
   private victoryShownAt = 0;
+  private community: CommunityVictory | null = null;
+  private readonly communityBox = el('div', 'community-victory');
+  private readonly communityRecord = el('p', 'community-record');
+  private readonly likeButton = button('btn btn-like', '', (e) => {
+    if (!this.isGuardedClick(e)) this.community?.onToggleLike();
+  });
+  private readonly communityButton = button('btn', 'Comunidade', (e) => {
+    if (this.isGuardedClick(e)) return;
+    const back = this.community?.onBackToCommunity;
+    this.hideVictory();
+    back?.();
+  });
+
+  private readonly notice = el('div', 'hud-notice');
+  private noticeTimer = 0;
 
   constructor(callbacks: HudCallbacks, root?: HTMLElement) {
     this.callbacks = callbacks;
@@ -219,7 +248,11 @@ export class HudController {
     this.playing.hidden = true;
     this.overworld.hidden = true;
     this.victory.hidden = true;
-    mount.replaceChildren(this.playing, this.overworld, this.drawer, this.victory);
+    this.notice.hidden = true;
+    this.notice.setAttribute('role', 'status');
+    this.communityRecord.setAttribute('aria-live', 'polite');
+    this.communityBox.append(this.communityRecord, el('div', 'community-actions', '', this.likeButton, this.communityButton));
+    mount.replaceChildren(this.playing, this.overworld, this.drawer, this.victory, this.notice);
 
     // A control clicked with the mouse gives focus back, so Space and Tab stay with the game.
     mount.addEventListener('click', (e) => {
@@ -320,6 +353,25 @@ export class HudController {
     return node;
   }
 
+  /** Community and Editor share one box, so phones can place them as a single grid item. */
+  private navButtons(): HTMLElement {
+    const community = button('btn btn-community', 'Comunidade', (e) => {
+      // Blurred first, so closing the hub doesn't hand Space back to this button.
+      if (e.detail > 0) community.blur();
+      this.callbacks.onOpenCommunity?.();
+    });
+    community.hidden = !this.callbacks.onOpenCommunity;
+    return el('div', 'hud-nav', '', community, this.editorButton());
+  }
+
+  /** A short message that isn't tied to a level, such as a link that could not be opened. */
+  showNotice(text: string): void {
+    window.clearTimeout(this.noticeTimer);
+    this.notice.textContent = text;
+    this.notice.hidden = false;
+    this.noticeTimer = window.setTimeout(() => (this.notice.hidden = true), NOTICE_MS);
+  }
+
   // -------------------------------------------------------------- Playing
 
   updatePlaying(state: SimState, record: LevelRecord | undefined, tuning: TuningConfig): void {
@@ -380,7 +432,7 @@ export class HudController {
             this.actionStat.root,
             this.bestStat.root,
           ),
-          this.editorButton(),
+          this.navButtons(),
         ),
       ),
       el(
@@ -466,7 +518,7 @@ export class HudController {
           'hud-side',
           '',
           el('div', 'hud-stats', '', this.mapTime.root, this.mapActions.root),
-          this.editorButton(),
+          this.navButtons(),
         ),
       ),
       el(
@@ -532,8 +584,9 @@ export class HudController {
     isFinalLevel: boolean,
   ): void {
     const { onRestart, onOpenMap, onNextLevel, onOpenEditor, onBackToEditor, onCopyShareLink } = this.callbacks;
+    this.setCommunityVictory(null);
     const act = (run: () => void) => (e: MouseEvent) => {
-      if (e.detail > 0 && performance.now() - this.victoryShownAt < VICTORY_CLICK_GUARD_MS) return;
+      if (this.isGuardedClick(e)) return;
       this.hideVictory();
       run();
     };
@@ -575,6 +628,7 @@ export class HudController {
           result(sandbox ? 'Tempo' : `Tempo (par ${level.parTime} s)`, formatSeconds(toTenths(time)), !sandbox && parTime),
           result(sandbox ? 'Ações' : `Ações (par ${level.parActions})`, String(actions), !sandbox && parActions),
         ),
+        this.communityBox,
         actionsRow,
       ),
     );
@@ -583,7 +637,30 @@ export class HudController {
   }
 
   hideVictory(): void {
-    if (!this.victory.hidden) this.victory.hidden = true;
+    if (this.victory.hidden) return;
+    this.victory.hidden = true;
+    this.setCommunityVictory(null);
+  }
+
+  /** Call after showVictory(), and again whenever the like or the record changes. */
+  setCommunityVictory(info: CommunityVictory | null): void {
+    this.community = info;
+    this.communityBox.hidden = info === null;
+    if (!info) return;
+    this.likeButton.textContent = `${info.liked ? '❤️' : '🤍'} ${info.liked ? 'Gostaste' : 'Gosto'} · ${info.likes}`;
+    this.likeButton.setAttribute('aria-pressed', String(info.liked));
+    const time = typeof info.wrTime === 'number' ? `${decimal(info.wrTime, 2)} s` : '';
+    this.communityRecord.classList.toggle('is-new', info.isNewWr === true);
+    this.communityRecord.textContent = info.isNewWr
+      ? `Novo recorde mundial! ${time}`
+      : time
+        ? `Recorde mundial: ${time}${info.wrHolder ? ` · ${info.wrHolder}` : ''}`
+        : '';
+    this.communityRecord.hidden = !this.communityRecord.textContent;
+  }
+
+  private isGuardedClick(e: MouseEvent): boolean {
+    return e.detail > 0 && performance.now() - this.victoryShownAt < VICTORY_CLICK_GUARD_MS;
   }
 
   // -------------------------------------------------------------- Tuning

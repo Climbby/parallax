@@ -1,7 +1,16 @@
 // Entry point: owns the app mode and the frame loop, and wires the modules together.
 // index.html already loads style.css.
 import { SoundEngine } from './audio/audio';
-import { buildShareUrl, decodeLevelFromHash } from './editor/codec';
+import {
+  fetchCommunityLevel,
+  recordCommunityClear,
+  recordCommunityPlay,
+  toggleCommunityLike,
+  type CommunityLevelSummary,
+} from './community/api';
+import { CommunityHub } from './community/hub';
+import { loadMyLevels, markMyLevelVerified, upsertMyLevel } from './community/myLevels';
+import { buildShareUrl, createBlankCustomLevel, decodeLevelFromHash, encodeLevelToHash } from './editor/codec';
 import { LevelEditor } from './editor/editor';
 import { createCamera, DEFAULT_TUNING, screenToWorld } from './engine/camera';
 import { InputController, type FrameInput } from './engine/input';
@@ -46,7 +55,13 @@ const hud = new HudController(
       const level = LEVELS.find((l) => l.id === id);
       if (level) enterLevel(level);
     },
-    onOpenEditor: () => openEditor(activeCustom && !activeCustom.fromEditor ? activeCustom.level : undefined),
+    onOpenEditor: () =>
+      openEditor(
+        activeCustom && !activeCustom.fromEditor
+          ? { level: activeCustom.level, localId: activeCustom.localId }
+          : undefined,
+      ),
+    onOpenCommunity: openCommunity,
     onBackToEditor: () => openEditor(),
     onCopyShareLink: () => void copyShareLink(),
   },
@@ -54,8 +69,30 @@ const hud = new HudController(
 );
 // After the HUD, which replaces everything inside its root.
 const editor = new LevelEditor(hudRoot, canvas, {
-  onTestLevel: (level) => launchCustomLevel(level, true),
+  onTestLevel: (level) => {
+    const saved = upsertMyLevel(level, editingLocalId);
+    editingLocalId = saved.localId;
+    launchCustomLevel(saved.level, true, { localId: saved.localId, code: saved.code });
+  },
   onExit: exitEditor,
+  onNewLevel: () => {
+    saveDraft();
+    editingLocalId = undefined;
+    editorBaseCode = encodeLevelToHash(createBlankCustomLevel());
+  },
+});
+const hub = new CommunityHub(hudRoot, {
+  onPlayCommunityLevel: (item, level) => {
+    clearLevelLink();
+    playCommunityLevel(item, level);
+  },
+  onPlayLocalLevel: (saved) => {
+    clearLevelLink();
+    launchCustomLevel(saved.level, false, { localId: saved.localId, code: saved.code });
+  },
+  onEditLocalLevel: (saved) => openEditor({ level: saved.level, localId: saved.localId }),
+  onNewLevel: () => openEditor({ level: createBlankCustomLevel() }),
+  onClose: resumeScreen,
 });
 
 input.trackpadMode = tuning.trackpadMode;
@@ -82,7 +119,22 @@ let pendingRestart = false;
 /** A button still held from the previous screen must not zoom the next one. */
 let holdBlocked = false;
 /** Set while playing a level from the editor or a link. Those never touch the records. */
-let activeCustom: { level: LevelDef; fromEditor: boolean } | null = null;
+let activeCustom: CustomRun | null = null;
+/** The My Levels entry that holds the editor's draft, once it has one. */
+let editingLocalId: string | undefined;
+/** The draft as it was opened: an untouched one without an entry is not worth saving. */
+let editorBaseCode = '';
+/** Grows on every change of screen, so a slow link never takes over from a newer one. */
+let screenId = 0;
+
+interface CustomRun {
+  level: LevelDef;
+  fromEditor: boolean;
+  /** Set for one of the player's own levels, with the version being played. */
+  localId?: string;
+  code?: string;
+  community?: CommunityLevelSummary;
+}
 
 // ---------------------------------------------------------------- Modes
 
@@ -99,6 +151,7 @@ function forDevice(level: LevelDef): LevelDef {
 
 /** Shared by campaign and custom levels, so it leaves `activeCustom` alone. */
 function startLevel(level: LevelDef): void {
+  screenId++;
   sim = createSimState(level, activeCustom ? undefined : records[level.id]?.ghost);
   mode = 'playing';
   pendingRestart = false;
@@ -124,9 +177,14 @@ function launchLevel(level: LevelDef): void {
   startLevel(forDevice(level));
 }
 
-function launchCustomLevel(level: LevelDef, fromEditor: boolean): void {
+function launchCustomLevel(
+  level: LevelDef,
+  fromEditor: boolean,
+  source: Pick<CustomRun, 'localId' | 'code' | 'community'> = {},
+): void {
   closeEditor();
-  activeCustom = { level, fromEditor };
+  hub.close();
+  activeCustom = { ...source, level, fromEditor };
   if (fromEditor) clearLevelLink();
   startLevel(level);
   hud.setCustomMode(true, fromEditor);
@@ -138,6 +196,7 @@ function enterLevel(level: LevelDef): void {
 }
 
 function openOverworld(level: LevelDef): void {
+  screenId++;
   leaveCustom();
   const { x, y } = level.overworldPos;
   overworldCamera = createCamera(x, y, OVERWORLD_ZOOM, OVERWORLD_MIN_ZOOM, OVERWORLD_MAX_ZOOM);
@@ -157,6 +216,8 @@ function restartLevel(): void {
     pendingRestart = true;
     return;
   }
+  // Another go at a community level counts as another play, so its clear rate stays honest.
+  if (activeCustom?.community) recordCommunityPlay(activeCustom.community.id).catch(() => {});
   // A finished run starts fresh, so the ghost is the latest best one.
   startLevel(sim.levelDef);
   sound.handleEvent({ type: 'restart' }, tuning.muted);
@@ -179,21 +240,42 @@ function nextLevel(): void {
 
 // ---------------------------------------------------------------- Editor
 
-function openEditor(level?: LevelDef): void {
+function openEditor(source?: { level: LevelDef; localId?: string }): void {
+  screenId++;
   hud.hideVictory();
-  editor.open(level);
+  hub.close();
+  if (source) editingLocalId = source.localId;
+  // Deleted in the hub since: saving under its id would bring it back.
+  else if (!loadMyLevels().some((saved) => saved.localId === editingLocalId)) editingLocalId = undefined;
+  editor.open(source?.level);
+  editorBaseCode = encodeLevelToHash(editor.getLevel());
   sound.updateContinuous(0, 0, tuning.muted);
+}
+
+/** Keeps the editor's draft in My Levels, so leaving never loses work. */
+function saveDraft(): void {
+  const level = editor.getLevel();
+  if (!editingLocalId && encodeLevelToHash(level) === editorBaseCode) return;
+  editingLocalId = upsertMyLevel(level, editingLocalId).localId;
 }
 
 function closeEditor(): void {
   if (!editor.isOpen()) return;
   editor.close();
+  // After closing, which commits a field still being typed in.
+  saveDraft();
   viewport = renderer.resize();
   holdBlocked = true;
 }
 
 function exitEditor(): void {
   closeEditor();
+  resumeScreen();
+}
+
+/** Back to what was on screen before the editor or the hub. */
+function resumeScreen(): void {
+  holdBlocked = true;
   // A playtest, or a finished run whose victory panel is gone, is nothing to go back to.
   if (mode === 'playing' && (activeCustom?.fromEditor || sim.completed)) openOverworld(sim.levelDef);
   else hud.setMode(mode);
@@ -205,6 +287,81 @@ async function copyShareLink(): Promise<void> {
     hud.showShareResult(true);
   } catch {
     hud.showShareResult(false);
+  }
+}
+
+// ---------------------------------------------------------------- Community
+
+function openCommunity(): void {
+  screenId++;
+  closeEditor();
+  hud.hideVictory();
+  sound.updateContinuous(0, 0, tuning.muted);
+  hub.open();
+}
+
+function playCommunityLevel(item: CommunityLevelSummary, level: LevelDef): void {
+  recordCommunityPlay(item.id).catch(() => {});
+  launchCustomLevel(level, false, { community: item });
+}
+
+/** Adds the like and record controls to the victory panel, then sends the clear. */
+function finishCommunityRun(run: CustomRun, item: CommunityLevelSummary, time: number, actions: number): void {
+  const finished = sim;
+  let record = { isNewWr: false, wrTime: item.wrTime, wrHolder: item.wrHolder };
+  let liking = false;
+  const show = (): void => {
+    if (sim !== finished || activeCustom !== run || !sim.completed) return;
+    hud.setCommunityVictory({
+      ...record,
+      id: item.id,
+      liked: item.likedByMe,
+      likes: item.likes,
+      onToggleLike: () => void toggleLike(),
+      onBackToCommunity: openCommunity,
+    });
+  };
+  const toggleLike = async (): Promise<void> => {
+    if (liking) return;
+    liking = true;
+    try {
+      const { liked, likes } = await toggleCommunityLike(item.id);
+      item.likedByMe = liked;
+      item.likes = likes;
+      show();
+    } catch (error) {
+      hud.showNotice(error instanceof Error ? error.message : 'Não foi possível guardar o gosto.');
+    } finally {
+      liking = false;
+    }
+  };
+  show();
+  recordCommunityClear(item.id, time, actions)
+    .then((result) => {
+      record = result;
+      Object.assign(item, { wrTime: result.wrTime, wrHolder: result.wrHolder });
+      show();
+    })
+    .catch(() => {});
+}
+
+const communityIdIn = (hash: string): string | null => /^#c=([a-z0-9]{8})$/.exec(hash)?.[1] ?? null;
+
+async function openCommunityLink(id: string): Promise<void> {
+  const request = ++screenId;
+  try {
+    const { level: item } = await fetchCommunityLevel(id);
+    if (request !== screenId) return;
+    const level = decodeLevelFromHash(item.code);
+    if (!level) {
+      hud.showNotice('Este nível está danificado e não abre.');
+      return;
+    }
+    playCommunityLevel(item, level);
+    // Kept in the address, so a reload opens the same level.
+    window.history.replaceState(null, '', `${window.location.pathname}#c=${id}`);
+  } catch (error) {
+    if (request === screenId) hud.showNotice(error instanceof Error ? error.message : 'Não foi possível abrir o nível.');
   }
 }
 
@@ -238,6 +395,14 @@ function onSimEvent(event: GameEvent): void {
     records = loadRecords();
   }
   hud.showVictory(level, event.time, event.actions, event.parTime, event.parActions, level.id === FINAL_LEVEL_ID);
+
+  const run = activeCustom;
+  if (!run) return;
+  // Only the version that is saved now counts: the draft may have changed since this one started.
+  if (run.localId && loadMyLevels().some((saved) => saved.localId === run.localId && saved.code === run.code)) {
+    markMyLevelVerified(run.localId, event.time, event.actions);
+  }
+  if (run.community) finishCommunityRun(run, run.community, event.time, event.actions);
 }
 
 function playFrame(frame: FrameInput, dt: number, nowSec: number): void {
@@ -341,7 +506,7 @@ function tick(now: number): void {
 
   // Consumed even while editing, so nothing is left queued for the game.
   let frame = input.consumeFrameInput(nowSec);
-  if (editor.isOpen()) {
+  if (editor.isOpen() || hub.isOpen()) {
     sound.updateContinuous(0, 0, tuning.muted);
     editor.render(nowSec);
     requestAnimationFrame(tick);
@@ -366,7 +531,17 @@ function openLevelLink(link: string): boolean {
   return level !== null;
 }
 
-window.addEventListener('hashchange', () => openLevelLink(window.location.hash));
+window.addEventListener('hashchange', () => {
+  const id = communityIdIn(window.location.hash);
+  if (id) void openCommunityLink(id);
+  else openLevelLink(window.location.hash);
+});
+window.addEventListener('pagehide', () => {
+  if (editor.isOpen()) saveDraft();
+});
+
+// Read before the first screen, which may clear the address.
+const communityLink = communityIdIn(window.location.hash);
 
 // A shared link wins. Otherwise a new player starts inside the first level, everyone else on the map.
 if (openLevelLink(window.location.hash || window.location.search)) {
@@ -377,4 +552,5 @@ if (openLevelLink(window.location.hash || window.location.search)) {
   const campaign = LEVELS.filter((l) => l.chapter !== SANDBOX_CHAPTER);
   openOverworld(campaign.find((l) => !records[l.id]?.completed) ?? campaign[campaign.length - 1]);
 }
+if (communityLink) void openCommunityLink(communityLink);
 requestAnimationFrame(tick);

@@ -70,6 +70,60 @@
   min-width: 126px;
 }
 
+/* Community and Editor, top right */
+.hud-nav {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.community-victory {
+  margin-top: 16px;
+}
+
+.community-record {
+  margin: 0 0 12px;
+  color: var(--dim);
+}
+
+.community-record.is-new {
+  color: var(--good);
+  font-weight: 600;
+}
+
+.community-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hud-notice {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(var(--bottom) + 112px);
+  left: 50%;
+  max-width: calc(100% - 32px);
+  width: max-content;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--surface);
+  transform: translateX(-50%);
+}
+
+@media (max-width: 768px) {
+  .hud-nav {
+    grid-row: 1;
+    grid-column: 2;
+    gap: 6px;
+  }
+
+  .hud-nav .btn {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+}
+
 /* The icon replaces the text on phones; elsewhere the text is enough. */
 .icon {
   display: none;

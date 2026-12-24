@@ -40,7 +40,7 @@ export const LIMITS = {
 } as const;
 
 const VERSION = 1;
-const WEB_URL = 'https://climbby.github.io/parallax/';
+const WEB_URL = 'https://parallax.guessitgame.me/';
 const WALL_KINDS: Wall['kind'][] = ['solid', 'crystal', 'door'];
 const ZONE_KINDS: Zone['kind'][] = ['inverted', 'macro_fog'];
 const DEFAULT_NAME = 'Nível sem nome';

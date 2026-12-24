@@ -17,6 +17,8 @@ import { buildShareUrl, cleanText, createBlankCustomLevel, LIMITS, normalizeLeve
 export interface EditorCallbacks {
   onTestLevel: (level: LevelDef) => void;
   onExit: () => void;
+  /** Runs before the editor's own "Novo" replaces the draft. */
+  onNewLevel?: () => void;
 }
 
 // ---------------------------------------------------------------- Types
@@ -779,8 +781,10 @@ export class LevelEditor {
 
   private newLevel(): void {
     this.cancelGesture();
+    this.callbacks.onNewLevel?.();
     this.level = toDraft(createBlankCustomLevel());
-    this.selected = null;
+    // The old draft is kept in My Levels, so undo must not bring it back as a second copy.
+    this.resetHistory();
     this.setTool('select');
     this.changed();
     this.syncPanels();
