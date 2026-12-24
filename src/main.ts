@@ -1,6 +1,8 @@
 // Entry point: owns the app mode and the frame loop, and wires the modules together.
 // index.html already loads style.css.
 import { SoundEngine } from './audio/audio';
+import { buildShareUrl, decodeLevelFromHash } from './editor/codec';
+import { LevelEditor } from './editor/editor';
 import { createCamera, DEFAULT_TUNING, screenToWorld } from './engine/camera';
 import { InputController, type FrameInput } from './engine/input';
 import { createSimState, stepOverworld, stepSim } from './engine/simulation';
@@ -11,7 +13,7 @@ import { overworldNodeRadius, Renderer } from './render/renderer';
 import type { AnchorEffect, AppMode, GameEvent, LevelDef, SimState, TuningConfig } from './types';
 import { HudController } from './ui/hud';
 
-const FINAL_LEVEL_ID = '5-3';
+const FINAL_LEVEL_ID = '6-5';
 const OVERWORLD_ZOOM = 0.72;
 const OVERWORLD_MIN_ZOOM = 0.25;
 const OVERWORLD_MAX_ZOOM = 4;
@@ -24,6 +26,7 @@ const CENTRED_RADII = 1.15;
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const hudRoot = document.getElementById('hud-root') as HTMLElement;
+const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
 
 let tuning: TuningConfig = loadTuning();
 let records = loadRecords();
@@ -43,9 +46,17 @@ const hud = new HudController(
       const level = LEVELS.find((l) => l.id === id);
       if (level) enterLevel(level);
     },
+    onOpenEditor: () => openEditor(activeCustom && !activeCustom.fromEditor ? activeCustom.level : undefined),
+    onBackToEditor: () => openEditor(),
+    onCopyShareLink: () => void copyShareLink(),
   },
   hudRoot,
 );
+// After the HUD, which replaces everything inside its root.
+const editor = new LevelEditor(hudRoot, canvas, {
+  onTestLevel: (level) => launchCustomLevel(level, true),
+  onExit: exitEditor,
+});
 
 input.trackpadMode = tuning.trackpadMode;
 hud.syncTuning(tuning);
@@ -70,16 +81,55 @@ let enterProgress = 0;
 let pendingRestart = false;
 /** A button still held from the previous screen must not zoom the next one. */
 let holdBlocked = false;
+/** Set while playing a level from the editor or a link. Those never touch the records. */
+let activeCustom: { level: LevelDef; fromEditor: boolean } | null = null;
 
 // ---------------------------------------------------------------- Modes
 
-function launchLevel(level: LevelDef): void {
-  sim = createSimState(level, records[level.id]?.ghost);
+/** The first level's control hints name mouse buttons; on touch they name fingers. */
+function forDevice(level: LevelDef): LevelDef {
+  if (!isTouchDevice || level.id !== '1-1') return level;
+  const hints = level.hints?.map((hint) => {
+    if (hint.text.startsWith('CLIQUE ESQ')) return { ...hint, text: '1 DEDO · PUXAR (ZOOM IN)' };
+    if (hint.text.startsWith('CLIQUE DIR')) return { ...hint, text: '2 DEDOS · EMPURRAR (ZOOM OUT)' };
+    return hint;
+  });
+  return { ...level, hints };
+}
+
+/** Shared by campaign and custom levels, so it leaves `activeCustom` alone. */
+function startLevel(level: LevelDef): void {
+  sim = createSimState(level, activeCustom ? undefined : records[level.id]?.ghost);
   mode = 'playing';
   pendingRestart = false;
   holdBlocked = true;
   hud.hideVictory();
   hud.setMode('playing');
+}
+
+/** Drops a shared level from the address, so a reload goes home and the same link works again. */
+function clearLevelLink(): void {
+  const { hash, search, pathname } = window.location;
+  if (hash || search.includes('level=')) window.history.replaceState(null, '', pathname);
+}
+
+function leaveCustom(): void {
+  activeCustom = null;
+  clearLevelLink();
+  hud.setCustomMode(false, false);
+}
+
+function launchLevel(level: LevelDef): void {
+  leaveCustom();
+  startLevel(forDevice(level));
+}
+
+function launchCustomLevel(level: LevelDef, fromEditor: boolean): void {
+  closeEditor();
+  activeCustom = { level, fromEditor };
+  if (fromEditor) clearLevelLink();
+  startLevel(level);
+  hud.setCustomMode(true, fromEditor);
 }
 
 function enterLevel(level: LevelDef): void {
@@ -88,6 +138,7 @@ function enterLevel(level: LevelDef): void {
 }
 
 function openOverworld(level: LevelDef): void {
+  leaveCustom();
   const { x, y } = level.overworldPos;
   overworldCamera = createCamera(x, y, OVERWORLD_ZOOM, OVERWORLD_MIN_ZOOM, OVERWORLD_MAX_ZOOM);
   overworldAnchorEffects.length = 0;
@@ -107,17 +158,53 @@ function restartLevel(): void {
     return;
   }
   // A finished run starts fresh, so the ghost is the latest best one.
-  launchLevel(sim.levelDef);
+  startLevel(sim.levelDef);
   sound.handleEvent({ type: 'restart' }, tuning.muted);
 }
 
 function nextLevel(): void {
+  if (activeCustom?.fromEditor) {
+    openEditor();
+    return;
+  }
   const { levelDef } = sim;
-  const next = LEVELS[LEVELS.indexOf(levelDef) + 1];
-  if (levelDef.id === FINAL_LEVEL_ID || levelDef.chapter === SANDBOX_CHAPTER || !next) {
+  // By id: the level being played may be a copy made by forDevice().
+  const next = LEVELS[LEVELS.findIndex((l) => l.id === levelDef.id) + 1];
+  if (activeCustom || levelDef.id === FINAL_LEVEL_ID || levelDef.chapter === SANDBOX_CHAPTER || !next) {
     openOverworld(levelDef);
   } else {
     launchLevel(next);
+  }
+}
+
+// ---------------------------------------------------------------- Editor
+
+function openEditor(level?: LevelDef): void {
+  hud.hideVictory();
+  editor.open(level);
+  sound.updateContinuous(0, 0, tuning.muted);
+}
+
+function closeEditor(): void {
+  if (!editor.isOpen()) return;
+  editor.close();
+  viewport = renderer.resize();
+  holdBlocked = true;
+}
+
+function exitEditor(): void {
+  closeEditor();
+  // A playtest, or a finished run whose victory panel is gone, is nothing to go back to.
+  if (mode === 'playing' && (activeCustom?.fromEditor || sim.completed)) openOverworld(sim.levelDef);
+  else hud.setMode(mode);
+}
+
+async function copyShareLink(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(buildShareUrl(activeCustom?.level ?? editor.getLevel()));
+    hud.showShareResult(true);
+  } catch {
+    hud.showShareResult(false);
   }
 }
 
@@ -141,19 +228,22 @@ function onSimEvent(event: GameEvent): void {
   if (event.type !== 'level_complete') return;
 
   const level = sim.levelDef;
-  saveRecord(level.id, {
-    bestTime: event.time,
-    bestActions: event.actions,
-    completed: true,
-    ghost: sim.currentGhostRecording,
-  });
-  records = loadRecords();
+  if (!activeCustom) {
+    saveRecord(level.id, {
+      bestTime: event.time,
+      bestActions: event.actions,
+      completed: true,
+      ghost: sim.currentGhostRecording,
+    });
+    records = loadRecords();
+  }
   hud.showVictory(level, event.time, event.actions, event.parTime, event.parActions, level.id === FINAL_LEVEL_ID);
 }
 
 function playFrame(frame: FrameInput, dt: number, nowSec: number): void {
   if (frame.mapPressed) {
-    openOverworld(sim.levelDef);
+    if (activeCustom?.fromEditor) openEditor();
+    else openOverworld(sim.levelDef);
     return;
   }
   if (frame.nextPressed && sim.completed) {
@@ -249,7 +339,14 @@ function tick(now: number): void {
   last = now;
   const nowSec = now / 1000;
 
+  // Consumed even while editing, so nothing is left queued for the game.
   let frame = input.consumeFrameInput(nowSec);
+  if (editor.isOpen()) {
+    sound.updateContinuous(0, 0, tuning.muted);
+    editor.render(nowSec);
+    requestAnimationFrame(tick);
+    return;
+  }
   if (holdBlocked) {
     if (!frame.lmbHeld && !frame.rmbHeld) holdBlocked = false;
     else frame = { ...frame, lmbHoldActive: false, rmbHoldActive: false };
@@ -262,8 +359,19 @@ function tick(now: number): void {
   requestAnimationFrame(tick);
 }
 
-// A new player starts inside the first level; everyone else starts on the map.
-if (!records['1-1']?.completed) {
+/** Plays the level held by the address, if there is a valid one. */
+function openLevelLink(link: string): boolean {
+  const level = decodeLevelFromHash(link);
+  if (level) launchCustomLevel(level, false);
+  return level !== null;
+}
+
+window.addEventListener('hashchange', () => openLevelLink(window.location.hash));
+
+// A shared link wins. Otherwise a new player starts inside the first level, everyone else on the map.
+if (openLevelLink(window.location.hash || window.location.search)) {
+  // Already playing it.
+} else if (!records['1-1']?.completed) {
   launchLevel(LEVELS[0]);
 } else {
   const campaign = LEVELS.filter((l) => l.chapter !== SANDBOX_CHAPTER);

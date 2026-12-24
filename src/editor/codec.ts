@@ -40,6 +40,7 @@ export const LIMITS = {
 } as const;
 
 const VERSION = 1;
+const WEB_URL = 'https://climbby.github.io/parallax/';
 const WALL_KINDS: Wall['kind'][] = ['solid', 'crystal', 'door'];
 const ZONE_KINDS: Zone['kind'][] = ['inverted', 'macro_fog'];
 const DEFAULT_NAME = 'Nível sem nome';
@@ -357,5 +358,7 @@ export function createBlankCustomLevel(): LevelDef {
 }
 
 export function buildShareUrl(level: LevelDef): string {
-  return window.location.origin + window.location.pathname + '#level=' + encodeLevelToHash(level);
+  // Inside the desktop app the page's own address is local, so links point at the web version.
+  const base = '__TAURI_INTERNALS__' in window ? WEB_URL : window.location.origin + window.location.pathname;
+  return base + '#level=' + encodeLevelToHash(level);
 }
