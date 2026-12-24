@@ -258,7 +258,7 @@ export const LEVELS: LevelDef[] = [
     name: 'Catapulta',
     subtitle: 'A fisga duplica o próximo impulso',
     start: { x: 100, y: 180, zoom: 1 },
-    // Not far enough out to break the crystals without the rings on a 1280x720 screen.
+    // Limits how fast a tap can be without a ring; the rings make both crystals easier to break.
     minZoom: 0.8,
     maxZoom: 10,
     parActions: 26,
