@@ -1,0 +1,621 @@
+/*
+  Community hub. Tokens, fonts and .btn come from src/style.css.
+  The bottom-right corner belongs to the "Report a problem" button: the list scrolls past
+  it and the toast stays clear of it.
+*/
+
+.hub {
+  --hub-surface: #0b0f1a;
+  --hub-raise: #141b2b;
+  --hub-line: #263043;
+  --hub-active: #22d3ee;
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  background: rgb(7 9 14 / 0.8);
+  color: var(--text);
+  pointer-events: auto;
+}
+
+/* The game's own controls give way while the hub is open. */
+#hud-root.hub-open > :not(.hub) {
+  visibility: hidden;
+}
+
+.hub-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 960px;
+  height: 100%;
+  border: solid var(--hub-line);
+  border-width: 0 1px;
+  background: var(--hub-surface);
+}
+
+/* :is(#hud-root, ...) only raises the weight above the focus rule in style.css. */
+:is(#hud-root, body) .hub :focus-visible {
+  outline: 2px solid var(--hub-active);
+  outline-offset: 2px;
+}
+
+:is(#hud-root, body) .hub .hub-scroll:focus-visible {
+  outline: none;
+}
+
+.hub-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.hub-offscreen {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+}
+
+/* Header */
+.hub-head {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  justify-content: space-between;
+  padding: env(safe-area-inset-top, 0px) calc(12px + env(safe-area-inset-right, 0px)) 0 var(--left);
+  border-bottom: 1px solid var(--hub-line);
+}
+
+.hub-tabs {
+  display: flex;
+  gap: 24px;
+}
+
+.hub-tab {
+  height: 56px;
+  margin-bottom: -1px;
+  padding: 2px 0 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--dim);
+  font: 600 16px/1 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hub-tab:hover {
+  color: var(--text);
+}
+
+.hub-tab[aria-selected='true'] {
+  border-bottom-color: var(--hub-active);
+  color: var(--text);
+}
+
+:is(#hud-root, body) .hub .hub-tab:focus-visible {
+  outline-offset: -4px;
+}
+
+.hub-close {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.hub-close .hub-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.hub-close:hover {
+  background: var(--hub-raise);
+  color: var(--text);
+}
+
+/* Content */
+.hub-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: var(--edge) var(--right) calc(88px + env(safe-area-inset-bottom, 0px)) var(--left);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--line-strong) transparent;
+  /* Keeps the tools in place when the list gets short. */
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  touch-action: pan-y;
+}
+
+.hub-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.hub-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--control);
+  padding: 0 12px;
+  border: 1px solid var(--hub-line);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--text);
+  font: 500 14px/1 var(--font);
+  appearance: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.hub-input::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+
+:is(#hud-root, body) .hub .hub-input:focus-visible {
+  border-color: var(--hub-active);
+  outline: none;
+}
+
+.hub-search::-webkit-search-cancel-button {
+  display: none;
+}
+
+.hub-nickname {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hub-nickname-label {
+  flex: none;
+  color: var(--dim);
+}
+
+.hub-nickname .hub-input {
+  max-width: 240px;
+}
+
+.hub-sorts {
+  display: flex;
+}
+
+.hub-sort,
+.hub-filter {
+  border: 1px solid var(--hub-line);
+  background: none;
+  color: var(--dim);
+  font: 500 13px/1 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.hub-sort {
+  height: var(--control);
+  padding: 0 14px;
+  border-radius: 0;
+}
+
+.hub-sort + .hub-sort {
+  margin-left: -1px;
+}
+
+.hub-filters {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hub-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px 0 10px;
+  border-radius: 2px;
+}
+
+:is(.hub-sort, .hub-filter):hover {
+  background: var(--hub-raise);
+  color: var(--text);
+}
+
+:is(.hub-sort, .hub-filter)[aria-pressed='true'] {
+  position: relative;
+  z-index: 1;
+  border-color: var(--hub-active);
+  background: var(--hub-raise);
+  color: var(--text);
+}
+
+:is(.hub-filter, .hub-tag) .hub-icon {
+  color: var(--tag);
+}
+
+/* Cards */
+.hub-list[aria-busy='true'] > .hub-grid {
+  opacity: 0.5;
+}
+
+.hub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.hub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--hub-line);
+  border-radius: 2px;
+  background: var(--bg);
+}
+
+.hub-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hub-card-title {
+  min-width: 0;
+}
+
+.hub-name,
+.hub-author,
+.hub-stat-note {
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-name {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.hub-author {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.hub-like {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  margin: -4px -6px 0 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--dim);
+  font: 500 14px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.hub-like .hub-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.hub-like:hover {
+  background: var(--hub-raise);
+  color: var(--text);
+}
+
+.hub-like[aria-pressed='true'] {
+  color: var(--text);
+}
+
+.hub-like[aria-pressed='true'] .hub-icon {
+  color: #f43f5e;
+  fill: currentColor;
+}
+
+.hub-tags,
+.hub-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hub-tags:empty {
+  display: none;
+}
+
+.hub-tag,
+.hub-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border-radius: 2px;
+  background: var(--hub-raise);
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+:is(.hub-tag, .hub-badge) .hub-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.hub-badge {
+  padding: 0 7px;
+  border: 1px solid currentColor;
+  background: none;
+}
+
+.hub-badge.is-published {
+  color: var(--hub-active);
+}
+
+.hub-badge.is-verified {
+  color: var(--good);
+}
+
+.hub-badge.is-pending {
+  color: var(--accent);
+}
+
+.hub-stats {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 8px;
+  /* Lines up the buttons of cards side by side. */
+  margin-top: auto;
+}
+
+.hub-stat {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 2px;
+  background: var(--hub-surface);
+}
+
+.hub-stat-label,
+.hub-stat-note {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.hub-stat-value {
+  margin: 2px 0;
+  font: 500 18px/1.3 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.hub-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.hub-actions > .btn-primary {
+  min-width: 112px;
+}
+
+.hub .btn:not(.btn-primary, .btn-quiet) {
+  border-color: var(--hub-line);
+  background: var(--hub-surface);
+}
+
+.hub .btn:not(.btn-primary):hover:enabled {
+  background: var(--hub-raise);
+}
+
+.hub .btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.hub-actions-mine {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: auto;
+}
+
+.hub-actions-mine > .btn {
+  min-width: 0;
+  padding: 0 8px;
+}
+
+/* Pulled out so the first label lines up with the card's edge. */
+.hub-actions-quiet {
+  align-items: center;
+  gap: 0;
+  margin: -4px -12px -8px;
+}
+
+.hub-actions-quiet > .btn {
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.hub-question {
+  flex: 1;
+  padding-left: 12px;
+  font-size: 13px;
+}
+
+.hub .btn.hub-danger {
+  color: var(--bad);
+}
+
+.hub-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  font-size: 13px;
+}
+
+.hub-prompt p {
+  margin: 0;
+}
+
+.hub-more {
+  display: flex;
+  width: 240px;
+  margin: 20px auto 0;
+}
+
+.hub-warning {
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid var(--bad);
+  border-radius: 2px;
+}
+
+/* Empty, loading and offline */
+.hub-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 12vh 16px;
+  text-align: center;
+}
+
+.hub-state-title {
+  margin: 0;
+  color: var(--dim);
+  font-size: 16px;
+}
+
+/* Toast */
+.hub-toast {
+  position: absolute;
+  bottom: var(--bottom);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: max-content;
+  max-width: calc(100% - var(--edge) * 2);
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--hub-active);
+  border-radius: 2px;
+  background: var(--hub-surface);
+  font-weight: 500;
+  transform: translateX(-50%);
+}
+
+.hub-toast > span {
+  padding: 10px 0;
+}
+
+.hub-link {
+  height: 42px;
+  margin-right: -8px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--hub-active);
+  font: 600 14px/1 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hub-toast-link {
+  width: 220px;
+  height: 32px;
+}
+
+/* Narrower than this the report button sits inside the panel, so the toast goes above it. */
+@media (max-width: 1100px) {
+  .hub-toast {
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 760px) {
+  .hub-panel {
+    border: 0;
+  }
+
+  .hub-grid,
+  .hub-tools:not(.hub-tools-mine) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hub-tools {
+    margin-bottom: 16px;
+  }
+
+  /* 16px keeps iOS from zooming the page when a field is focused. */
+  .hub-input {
+    font-size: 16px;
+  }
+
+  /* The placeholder says the same. */
+  .hub-nickname-label {
+    display: none;
+  }
+
+  .hub-nickname .hub-input {
+    max-width: none;
+  }
+
+  .hub-sorts {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+  }
+
+  .hub-sort {
+    padding: 0 2px;
+    font-size: 12px;
+  }
+
+  .hub-filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .hub-filter {
+    justify-content: center;
+    gap: 6px;
+    height: 40px;
+    padding: 0 4px;
+  }
+
+  .hub-like {
+    height: 44px;
+  }
+}
