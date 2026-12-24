@@ -273,6 +273,34 @@ async function requireLevel(env: Env, id: string): Promise<void> {
   if (!row) throw new HttpError(404, 'Level not found');
 }
 
+/** Best time and best actions are independent, as in the game's own records. */
+function upsertScore(
+  env: Env,
+  id: string,
+  playerHash: string,
+  playerName: string,
+  time: number,
+  actions: number,
+): D1PreparedStatement {
+  return env.DB.prepare(
+    `INSERT INTO level_scores (level_id, player_hash, player_name, best_time, best_actions, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (level_id, player_hash) DO UPDATE SET
+       player_name = excluded.player_name,
+       best_time = MIN(best_time, excluded.best_time),
+       best_actions = MIN(best_actions, excluded.best_actions),
+       updated_at = excluded.updated_at`,
+  ).bind(id, playerHash, playerName, time, actions, Date.now());
+}
+
+/** The condition is in the UPDATE, so two clears at once can't overwrite the faster one. */
+function improveRecord(env: Env, id: string, holder: string, time: number, actions: number): D1PreparedStatement {
+  return env.DB.prepare(
+    `UPDATE levels SET wr_time = ?, wr_actions = ?, wr_holder = ?
+     WHERE id = ? AND (wr_time IS NULL OR wr_time > ?)`,
+  ).bind(time, actions, holder, id, time);
+}
+
 // ---------------------------------------------------------------- Endpoints
 
 async function listLevels(env: Env, params: URLSearchParams): Promise<Response> {
@@ -343,16 +371,13 @@ async function publishLevel(env: Env, request: Request): Promise<Response> {
       : null;
   const now = Date.now();
 
-  const seedScore = (id: string): D1PreparedStatement[] =>
+  const authorClear = (id: string): D1PreparedStatement[] =>
     clear
       ? [
-          env.DB.prepare(
-            `INSERT INTO level_scores (level_id, player_hash, player_name, best_time, best_actions, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-          ).bind(id, authorHash, author, clear.time, clear.actions, now),
+          upsertScore(env, id, authorHash, author, clear.time, clear.actions),
+          improveRecord(env, id, author, clear.time, clear.actions),
         ]
       : [];
-  const record = [clear?.time ?? null, clear?.actions ?? null, clear ? author : null];
 
   const existing =
     typeof body.id === 'string' && ID_PATTERN.test(body.id)
@@ -368,14 +393,14 @@ async function publishLevel(env: Env, request: Request): Promise<Response> {
       'UPDATE levels SET code = ?, name = ?, author = ?, tags = ?, updated_at = ? WHERE id = ?',
     ).bind(code, name, author, tags, now, id);
     if (existing.code === code) {
-      await update.run();
+      await env.DB.batch([update, ...authorClear(id)]);
     } else {
       // Records set on the old layout mean nothing on the new one.
       await env.DB.batch([
         update,
-        env.DB.prepare('UPDATE levels SET wr_time = ?, wr_actions = ?, wr_holder = ? WHERE id = ?').bind(...record, id),
+        env.DB.prepare('UPDATE levels SET wr_time = NULL, wr_actions = NULL, wr_holder = NULL WHERE id = ?').bind(id),
         env.DB.prepare('DELETE FROM level_scores WHERE level_id = ?').bind(id),
-        ...seedScore(id),
+        ...authorClear(id),
       ]);
     }
   } else {
@@ -383,10 +408,10 @@ async function publishLevel(env: Env, request: Request): Promise<Response> {
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO levels (id, code, name, author, author_token_hash, tags, plays, clears, likes,
-           wr_time, wr_actions, wr_holder, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 1, 1, 0, ?, ?, ?, ?, ?)`,
-      ).bind(id, code, name, author, authorHash, tags, ...record, now, now),
-      ...seedScore(id),
+           created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 1, 0, ?, ?)`,
+      ).bind(id, code, name, author, authorHash, tags, now, now),
+      ...authorClear(id),
     ]);
   }
   return json({ ok: true, id, level: await loadLevel(env, id, '', authorHash) }, existing ? 200 : 201);
@@ -430,20 +455,8 @@ async function recordClear(env: Env, id: string, request: Request): Promise<Resp
   const [, , record] = await env.DB.batch([
     env.DB.prepare('UPDATE levels SET clears = clears + 1 WHERE id = ?').bind(id),
     // Best time and best actions are independent, as in the game's own records.
-    env.DB.prepare(
-      `INSERT INTO level_scores (level_id, player_hash, player_name, best_time, best_actions, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (level_id, player_hash) DO UPDATE SET
-         player_name = excluded.player_name,
-         best_time = MIN(best_time, excluded.best_time),
-         best_actions = MIN(best_actions, excluded.best_actions),
-         updated_at = excluded.updated_at`,
-    ).bind(id, playerHash, playerName, time, actions, Date.now()),
-    // The condition is in the UPDATE, so two clears at once can't overwrite the faster one.
-    env.DB.prepare(
-      `UPDATE levels SET wr_time = ?, wr_actions = ?, wr_holder = ?
-       WHERE id = ? AND (wr_time IS NULL OR wr_time > ?)`,
-    ).bind(time, actions, playerName, id, time),
+    upsertScore(env, id, playerHash, playerName, time, actions),
+    improveRecord(env, id, playerName, time, actions),
   ]);
 
   const level = await loadLevel(env, id, '', '');
