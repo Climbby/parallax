@@ -21,6 +21,12 @@ export interface FrameInput {
 /** Seconds a button is held before the tap turns into a continuous zoom. */
 export const HOLD_GRACE = 0.11;
 
+/**
+ * Seconds a first finger waits for a second one before it counts as zoom in. Fingers never land
+ * together, so without this every zoom-out gesture would start with a zoom-in tap.
+ */
+const TOUCH_SETTLE = 0.06;
+
 const LEFT = 1;
 const RIGHT = 2;
 const TRACKPAD_PX_PER_STEP = 120;
@@ -39,6 +45,11 @@ export class InputController {
   private mouseInside = false;
   /** Bitmask of held buttons, as in PointerEvent.buttons. */
   private held = 0;
+  /** Fingers on the canvas, in client coordinates, oldest first. */
+  private readonly touches = new Map<number, { x: number; y: number }>();
+  /** A lone finger that may still turn out to be the first of two. */
+  private touchPending = false;
+  private touchPendingSince: number | null = null;
   /** Frame time at which each hold was first seen, or null while released. */
   private lmbSince: number | null = null;
   private rmbSince: number | null = null;
@@ -61,10 +72,21 @@ export class InputController {
     const release = () => this.releaseButtons();
     canvas.addEventListener('pointerdown', this.onPointerDown, { signal });
     canvas.addEventListener('pointermove', this.onPointerMove, { signal });
-    canvas.addEventListener('pointerup', this.onPointerMove, { signal });
-    canvas.addEventListener('pointercancel', release, { signal });
-    canvas.addEventListener('lostpointercapture', release, { signal });
-    canvas.addEventListener('pointerleave', () => (this.mouseInside = false), { signal });
+    canvas.addEventListener('pointerup', this.onPointerUp, { signal });
+    canvas.addEventListener('pointercancel', this.onPointerLost, { signal });
+    canvas.addEventListener('lostpointercapture', this.onPointerLost, { signal });
+    // A finger "leaves" on every lift, possibly before the frame that reads its tap.
+    canvas.addEventListener(
+      'pointerleave',
+      (e) => {
+        if (e.pointerType !== 'touch') this.mouseInside = false;
+      },
+      { signal },
+    );
+    // Stops mobile browsers from scrolling or rubber-banding the page under a gesture.
+    const block = (e: Event) => e.preventDefault();
+    canvas.addEventListener('touchstart', block, { signal, passive: false });
+    canvas.addEventListener('touchmove', block, { signal, passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
     canvas.addEventListener('wheel', this.onWheel, { signal, passive: false });
     window.addEventListener('keydown', this.onKeyDown, { signal });
@@ -73,6 +95,13 @@ export class InputController {
 
   /** Call once per frame. Any steadily increasing clock in seconds works. */
   consumeFrameInput(nowSec: number): FrameInput {
+    if (this.touchPending) {
+      this.touchPendingSince ??= nowSec;
+      if (nowSec - this.touchPendingSince >= TOUCH_SETTLE) {
+        this.touchPending = false;
+        this.setButtons(LEFT);
+      }
+    }
     const lmbHeld = (this.held & LEFT) !== 0;
     const rmbHeld = (this.held & RIGHT) !== 0;
     this.lmbSince = lmbHeld ? (this.lmbSince ?? nowSec) : null;
@@ -110,12 +139,14 @@ export class InputController {
   }
 
   private releaseButtons(): void {
+    this.touches.clear();
+    this.touchPending = false;
     this.held = 0;
     this.lmbSince = null;
     this.rmbSince = null;
   }
 
-  private trackMouse(e: MouseEvent): void {
+  private trackMouse(e: Pick<MouseEvent, 'clientX' | 'clientY'>): void {
     const rect = this.canvas.getBoundingClientRect();
     this.mouseX = e.clientX - rect.left;
     this.mouseY = e.clientY - rect.top;
@@ -137,7 +168,45 @@ export class InputController {
     this.held = next;
   }
 
+  /** Aims at the lone finger, or halfway between the first two. */
+  private trackTouches(): void {
+    const [a, b = a] = this.touches.values();
+    if (!a || !b) return;
+    this.trackMouse({ clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 });
+  }
+
+  /** One finger zooms in, two zoom out; third and later fingers change nothing. */
+  private touchDown(e: PointerEvent): void {
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.touches.size > 2) return;
+    this.trackTouches();
+    this.touchPending = this.touches.size === 1;
+    this.touchPendingSince = null;
+    if (this.touches.size === 2) this.setButtons(RIGHT);
+  }
+
+  private touchEnd(e: PointerEvent, cancelled: boolean): void {
+    if (!this.touches.delete(e.pointerId)) return;
+    // A finger that lifts while still pending was a quick tap.
+    if (this.touchPending && !cancelled) this.lmbTaps++;
+    this.touchPending = false;
+    // The finger left over from a two-finger gesture stays idle instead of zooming back in.
+    if (this.touches.size < 2) this.setButtons(0);
+    else this.trackTouches();
+  }
+
+  private readonly onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') this.touchEnd(e, false);
+    else this.onPointerMove(e);
+  };
+
+  private readonly onPointerLost = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') this.touchEnd(e, true);
+    else this.releaseButtons();
+  };
+
   private readonly onPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') return this.touchDown(e);
     if (!e.isPrimary) return;
     this.trackMouse(e);
     this.setButtons(e.buttons);
@@ -149,6 +218,12 @@ export class InputController {
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      if (!this.touches.has(e.pointerId)) return;
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.trackTouches();
+      return;
+    }
     if (!e.isPrimary) return;
     this.trackMouse(e);
     // While one button is down the browser reports a second one as a move, so presses are

@@ -53,7 +53,8 @@ let viewport = renderer.resize();
 window.addEventListener('resize', () => (viewport = renderer.resize()));
 
 // Safe to repeat. The listeners stay because a wheel event alone may not count as a user gesture.
-for (const type of ['pointerdown', 'keydown', 'wheel'] as const) {
+// For touch, only the lift counts as a user gesture.
+for (const type of ['pointerdown', 'pointerup', 'touchend', 'keydown', 'wheel'] as const) {
   window.addEventListener(type, () => sound.unlock(), { capture: true, passive: true });
 }
 
