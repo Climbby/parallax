@@ -55,12 +55,7 @@ const hud = new HudController(
       const level = LEVELS.find((l) => l.id === id);
       if (level) enterLevel(level);
     },
-    onOpenEditor: () =>
-      openEditor(
-        activeCustom && !activeCustom.fromEditor
-          ? { level: activeCustom.level, localId: activeCustom.localId }
-          : undefined,
-      ),
+    onOpenEditor: openFromHud,
     onOpenCommunity: openCommunity,
     onBackToEditor: () => openEditor(),
     onCopyShareLink: () => void copyShareLink(),
@@ -250,6 +245,15 @@ function openEditor(source?: { level: LevelDef; localId?: string }): void {
   editor.open(source?.level);
   editorBaseCode = encodeLevelToHash(editor.getLevel());
   sound.updateContinuous(0, 0, tuning.muted);
+}
+
+/** The HUD's Editor buttons: a level from a link or the hub is opened, anything else resumes the draft. */
+function openFromHud(): void {
+  if (!activeCustom || activeCustom.fromEditor) return openEditor();
+  const { level, localId } = activeCustom;
+  // The entry may have been edited or deleted since this run started.
+  const saved = loadMyLevels().find((entry) => entry.localId === localId);
+  openEditor(saved ? { level: saved.level, localId: saved.localId } : { level });
 }
 
 /** Keeps the editor's draft in My Levels, so leaving never loses work. */
