@@ -25,6 +25,7 @@
     <meta property="og:image:alt" content="PARALLAX title card: move by zooming toward your cursor, with a player tethered to the cursor past a crystal wall and a watching eye" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="data:," />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -44,5 +45,16 @@
       data-theme="dark"
       defer
     ></script>
+    <script>
+      // Offline play. Not inside the desktop app, which already has its files on disk.
+      if (
+        'serviceWorker' in navigator &&
+        location.protocol.startsWith('http') &&
+        location.hostname !== 'tauri.localhost' &&
+        !('__TAURI_INTERNALS__' in window)
+      ) {
+        window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+      }
+    </script>
   </body>
 </html>

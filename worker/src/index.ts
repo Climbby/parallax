@@ -7,6 +7,8 @@
     the token's SHA-256 is stored. Hashes are never sent back.
   - Times are reported by the client, so records are trust-based. Impossible numbers are refused.
   - Writes are rate limited per IP. Only the IP's SHA-256 is stored, and only until its window ends.
+  - A new layout needs the author's own clear, a layout can be listed only once, and the catalog
+    is capped, so spam can't grow the database without end.
 */
 
 // ---------------------------------------------------------------- Runtime types
@@ -105,10 +107,13 @@ const ID_LENGTH = 8;
 const ID_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 const ID_PATTERN = /^[a-z0-9]{8}$/;
 
+/** The oldest levels without likes make way once the catalog is this big. */
+const MAX_LEVELS = 500;
+
 const MINUTE = 60_000;
 /** Per IP, across all levels. */
 const RATE_LIMITS = {
-  publish: { max: 5, windowMs: 60 * MINUTE },
+  publish: { max: 3, windowMs: 24 * 60 * MINUTE },
   play: { max: 120, windowMs: 10 * MINUTE },
   clear: { max: 60, windowMs: 10 * MINUTE },
   like: { max: 60, windowMs: 10 * MINUTE },
@@ -402,6 +407,19 @@ async function getLevel(env: Env, id: string, params: URLSearchParams): Promise<
   return json({ level, leaderboard: scores.results });
 }
 
+/** 409 when a level other than `ownId` already has this exact code. */
+async function refuseDuplicate(env: Env, code: string, ownId: string): Promise<void> {
+  const row = await env.DB.prepare('SELECT 1 AS found FROM levels WHERE code = ? AND id != ?').bind(code, ownId).first();
+  if (row) throw new HttpError(409, 'duplicate_level');
+}
+
+/** 507 when the catalog is full and too few levels are without likes to make room. */
+async function refuseFullCatalog(env: Env): Promise<void> {
+  const row = await env.DB.prepare('SELECT COUNT(*) AS total, COUNT(CASE WHEN likes = 0 THEN 1 END) AS unliked FROM levels')
+    .first<{ total: number; unliked: number }>();
+  if (row && row.total - row.unliked >= MAX_LEVELS) throw new HttpError(507, 'catalog_full');
+}
+
 async function publishLevel(env: Env, request: Request): Promise<Response> {
   const body = await readBody(request);
   const code = typeof body.code === 'string' ? body.code.trim() : '';
@@ -417,6 +435,24 @@ async function publishLevel(env: Env, request: Request): Promise<Response> {
       : null;
   const now = Date.now();
 
+  const existing =
+    typeof body.id === 'string' && ID_PATTERN.test(body.id)
+      ? await env.DB.prepare('SELECT id, code FROM levels WHERE id = ? AND author_token_hash = ?')
+          .bind(body.id, authorHash)
+          .first<{ id: string; code: string }>()
+      : null;
+
+  // Renaming or retagging keeps the layout, so only a new layout has to be checked.
+  if (existing?.code !== code) {
+    if (!clear) throw new HttpError(400, 'verification_required');
+    await refuseDuplicate(env, code, existing?.id ?? '');
+  }
+  if (!existing) await refuseFullCatalog(env);
+
+  // Charged last, so a refused publish doesn't use up one of the day's few.
+  const refused = await rateLimited(env, request, 'publish');
+  if (refused) return refused;
+
   const authorClear = (id: string): D1PreparedStatement[] =>
     clear
       ? [
@@ -424,13 +460,6 @@ async function publishLevel(env: Env, request: Request): Promise<Response> {
           improveRecord(env, id, author, clear.time, clear.actions),
         ]
       : [];
-
-  const existing =
-    typeof body.id === 'string' && ID_PATTERN.test(body.id)
-      ? await env.DB.prepare('SELECT id, code FROM levels WHERE id = ? AND author_token_hash = ?')
-          .bind(body.id, authorHash)
-          .first<{ id: string; code: string }>()
-      : null;
 
   let id: string;
   if (existing) {
@@ -451,14 +480,33 @@ async function publishLevel(env: Env, request: Request): Promise<Response> {
     }
   } else {
     id = newId();
-    await env.DB.batch([
+    // One transaction. The same conditions are on every statement, so two publishes at once
+    // can't pass the cap or list a layout twice, and a refused one deletes nothing.
+    const victims = `SELECT id FROM levels
+      WHERE likes = 0 AND NOT EXISTS (SELECT 1 FROM levels WHERE code = ?)
+      ORDER BY created_at, id
+      LIMIT MAX(0, (SELECT COUNT(*) FROM levels) - ?)`;
+    const prune = [
+      `DELETE FROM level_likes WHERE level_id IN (${victims})`,
+      `DELETE FROM level_scores WHERE level_id IN (${victims})`,
+      `DELETE FROM levels WHERE id IN (${victims})`,
+    ].map((sql) => env.DB.prepare(sql).bind(code, MAX_LEVELS - 1));
+    const results = await env.DB.batch([
+      ...prune,
       env.DB.prepare(
         `INSERT INTO levels (id, code, name, author, author_token_hash, tags, plays, clears, likes,
            created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 1, 1, 0, ?, ?)`,
-      ).bind(id, code, name, author, authorHash, tags, now, now),
+         SELECT ?, ?, ?, ?, ?, ?, 1, 1, 0, ?, ?
+         WHERE NOT EXISTS (SELECT 1 FROM levels WHERE code = ?) AND (SELECT COUNT(*) FROM levels) < ?`,
+      ).bind(id, code, name, author, authorHash, tags, now, now, code, MAX_LEVELS),
       ...authorClear(id),
     ]);
+    if (results[prune.length].meta.changes === 0) {
+      // Another publish got there between the checks and the insert.
+      await env.DB.prepare('DELETE FROM level_scores WHERE level_id = ?').bind(id).run();
+      await refuseDuplicate(env, code, '');
+      throw new HttpError(507, 'catalog_full');
+    }
   }
   return json({ ok: true, id, level: await loadLevel(env, id, '', authorHash) }, existing ? 200 : 201);
 }
@@ -557,7 +605,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
 
   if (id === undefined) {
     if (method === 'GET') return listLevels(env, url.searchParams);
-    if (method === 'POST') return (await rateLimited(env, request, 'publish')) ?? publishLevel(env, request);
+    if (method === 'POST') return publishLevel(env, request);
     return methodNotAllowed('GET, POST');
   }
   if (!ID_PATTERN.test(id)) throw new HttpError(404, 'Level not found');

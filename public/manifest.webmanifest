@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "PARALLAX",
+  "short_name": "PARALLAX",
+  "description": "Move by zooming toward your cursor. An optical puzzle game.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "background_color": "#07090E",
+  "theme_color": "#07090E",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%2307090E'/%3E%3Cpath d='M256 116 396 256 256 396 116 256Z' fill='none' stroke='%237DE3FF' stroke-width='22'/%3E%3Ccircle cx='256' cy='256' r='38' fill='%23FFFFFF'/%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
