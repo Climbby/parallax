@@ -13,7 +13,7 @@ import {
 } from './skins';
 
 export interface SkinModalCallbacks {
-  /** The choice is already saved. */
+  /** The choice is already saved. open() also fires it if the current skin is locked again. */
   onChange: (sel: SkinSelection) => void;
   /** The player dismissed the panel. Not called by close(). */
   onClose: () => void;
@@ -111,11 +111,12 @@ export class SkinModal {
 
   open(records: Record<string, LevelRecord>, current: SkinSelection): void {
     for (const card of this.cards) card.unlock = card.skin.checkUnlock(records, this.levels);
-    // Progress may have been cleared since the choice was saved.
+    // Cleared records or new pars can lock a skin again: the game then has to switch too.
     const owned = this.cards.some((c) => c.skin.id === current.skinId && c.unlock.unlocked);
     this.selection = { skinId: owned ? current.skinId : 'aperture', accentId: current.accentId };
     this.refreshLanguage();
     this.syncSelection();
+    if (!owned) this.commitSelection();
     if (this.listeners) return;
 
     this.listeners = new AbortController();
@@ -247,8 +248,12 @@ export class SkinModal {
     if (next.skinId === this.selection.skinId && next.accentId === this.selection.accentId) return;
     this.selection = next;
     this.syncSelection();
-    saveSkinSelection(next);
-    this.callbacks.onChange({ ...next });
+    this.commitSelection();
+  }
+
+  private commitSelection(): void {
+    saveSkinSelection(this.selection);
+    this.callbacks.onChange({ ...this.selection });
   }
 
   private syncSelection(): void {
