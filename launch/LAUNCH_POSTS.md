@@ -28,7 +28,7 @@ There are no movement keys. You zoom in toward the cursor to be pulled that way,
 
 The part I like is that zoom is also your size. Your dot is a fixed size on screen, so zooming in makes you smaller in the world and you can fit through narrow gaps, or go inside a wall to find a lock hidden in it. A fast zoom gives you enough speed to break crystal. Some levels have eyes that see you only while they are on your screen, so zooming in also hides you.
 
-Technically: the camera is the player, held in ordinary JS doubles. The cursor's world point stays pinned to the same pixel during a zoom (position is linear in 1/zoom), and motion is replayed in substeps so a fast zoom can't tunnel through a thin wall. TypeScript and canvas, zero runtime npm dependencies, about 60 KB gzipped before web fonts and a small feedback widget.
+Technically: the camera is the player, held in ordinary JS doubles. The cursor's world point stays pinned to the same pixel during a zoom (position is linear in 1/zoom), and motion is replayed in substeps so a fast zoom can't tunnel through a thin wall. TypeScript and canvas, zero runtime npm dependencies, about 60 KB gzipped before web fonts and a small feedback widget. It draws once per display refresh, so it follows a 240 Hz screen.
 
 30 levels in 6 chapters (pars are set with a margin over a solver), a level editor, and a community hub on Cloudflare Workers + D1. You have to beat your own level before the game lets you publish it.
 
@@ -157,7 +157,9 @@ Squeeze through gaps, break crystal with speed, hide from eyes by putting them o
 - Scrollbars: off
 - Price: free
 
-**Test on the draft page before publishing:** community hub loading and publishing, the report button (its server may refuse the itch.io origin), and what "Share link" copies.
+**Known issue, fix before uploading:** "Share link" builds the URL from the page it runs on (`src/editor/codec.ts`), so on itch.io it points at itch's embed host, not parallax.guessitgame.me.
+
+**Test on the draft page before publishing:** community hub loading and publishing, and the report button (its server may refuse the itch.io origin).
 
 ---
 
