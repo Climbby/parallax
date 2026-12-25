@@ -55,11 +55,14 @@ async function refreshShell() {
     // Built files have a hash in their name, so a stored one is still right.
     if (!(await cache.match(url, MATCH))) await cacheFile(cache, url);
   }
-  // A new Response, because a redirected one can't answer a navigation.
-  await cache.put(SHELL, new Response(html, { status: 200, headers: response.headers }));
+  // The page just served may still be loading its files, so those stay until the next refresh.
+  const previous = await cache.match(SHELL, MATCH);
+  const keep = new Set([...assets, ...(previous ? assetUrls(await previous.text()) : [])]);
+  // A new Response: a redirected one can't answer a navigation, and the text is already decoded.
+  await cache.put(SHELL, new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
 
   for (const request of await cache.keys()) {
-    if (new URL(request.url).pathname.includes('/assets/') && !assets.includes(request.url)) await cache.delete(request);
+    if (new URL(request.url).pathname.includes('/assets/') && !keep.has(request.url)) await cache.delete(request);
   }
 }
 
