@@ -439,12 +439,17 @@ export class HudController {
     this.resetShareLabels();
     this.shareLabels = [];
     const items: HTMLElement[] = [];
+    // The editor covers the HUD without changing its mode, so the menu is closed here.
+    const leave = (run: () => void) => () => {
+      this.setMenuOpen(false);
+      run();
+    };
     if (next === 'editor') {
-      if (onBackToEditor) items.push(button('btn', 'backToEditor', () => onBackToEditor()));
+      if (onBackToEditor) items.push(button('btn', 'backToEditor', leave(onBackToEditor)));
       if (onCopyShareLink) items.push(this.shareButton('btn', onCopyShareLink));
     } else if (next === 'shared') {
-      if (onOpenEditor) items.push(button('btn', 'openInEditor', () => onOpenEditor()));
-      items.push(button('btn', 'map', () => onOpenMap()));
+      if (onOpenEditor) items.push(button('btn', 'openInEditor', leave(onOpenEditor)));
+      items.push(button('btn', 'map', leave(onOpenMap)));
     }
     this.customBar.replaceChildren(...items);
     this.customBar.hidden = items.length === 0;
