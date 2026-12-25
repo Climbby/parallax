@@ -3,7 +3,7 @@ import { playerLabel } from '../community/api';
 import { levelText } from '../editor/codec';
 import { getLang, langTag, localDecimal, relabel, setLabel, t, type Lang, type StringKey } from '../i18n';
 import { getChapters, SANDBOX_CHAPTER } from '../levels/chapters';
-import { levelName, levelSubtitle } from '../levels/localize';
+import { levelName } from '../levels/localize';
 import type { AppMode, LevelDef, LevelRecord, SimState, TuningConfig } from '../types';
 
 export interface HudCallbacks {
@@ -15,6 +15,8 @@ export interface HudCallbacks {
   onResetTuning: () => void;
   onSelectLevel: (levelId: string) => void;
   onOpenCommunity?: () => void;
+  /** Its menu entry stays hidden while this is missing. */
+  onOpenSkins?: () => void;
   /** Editor controls stay hidden while the callback behind them is missing. */
   onOpenEditor?: () => void;
   onBackToEditor?: () => void;
@@ -42,10 +44,56 @@ const LANGUAGES: { lang: Lang; name: string }[] = [
   { lang: 'en', name: 'English' },
 ];
 const SHARE_RESULT_MS = 2000;
-const SPEAKER_ICON =
-  '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.5v5h3l4 3.5V4L6 7.5z"/>' +
-  '<path class="icon-on" d="M13 7.5a3.5 3.5 0 0 1 0 5M15.3 5a7 7 0 0 1 0 10"/>' +
-  '<path class="icon-off" d="m13 8 4 4m0-4-4 4"/></svg>';
+/** The controls hint leaves once the player has made this many moves. */
+const HINT_ACTIONS = 2;
+
+const icon = (paths: string, className = 'icon'): string =>
+  `<svg class="${className}" viewBox="0 0 20 20" aria-hidden="true">${paths}</svg>`;
+const SPEAKER_ICON = icon(
+  '<path d="M3 7.5v5h3l4 3.5V4L6 7.5z"/>' +
+    '<path class="icon-on" d="M13 7.5a3.5 3.5 0 0 1 0 5M15.3 5a7 7 0 0 1 0 10"/>' +
+    '<path class="icon-off" d="m13 8 4 4m0-4-4 4"/>',
+);
+const MENU_ICON = icon('<path d="M3 5.5h14M3 10h14M3 14.5h14"/>');
+const FULLSCREEN_ICON = icon('<path d="M3.5 7.5v-4h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4"/>');
+const EXIT_FULLSCREEN_ICON = icon('<path d="M7.5 3.5v4h-4M16.5 7.5h-4v-4M12.5 16.5v-4h4M3.5 12.5h4v4"/>');
+const DIAMOND_ICON = icon('<path d="M10 3.5 16.5 10 10 16.5 3.5 10z"/>', 'pip-icon');
+const STAR_ICON = icon('<path d="m10 1.8 2.4 5.3 5.8.6-4.3 3.9 1.2 5.7-5.1-2.9-5.1 2.9 1.2-5.7-4.3-3.9 5.8-.6z"/>', 'pip-icon');
+
+/** In the order they are shown. */
+const MEDALS = ['time', 'actions', 'both'] as const;
+type Medal = (typeof MEDALS)[number];
+const COMPLETED_BIT = 8;
+
+/** Words only the HUD uses. The rest come from i18n.ts. */
+const OWN_EN = {
+  skins: 'Skins',
+  fullscreen: 'Fullscreen',
+  exitFullscreen: 'Exit fullscreen',
+  parTime: 'Par Time',
+  parActions: 'Par Actions',
+  dualPar: 'Dual Par',
+  dualParHow: 'Time + Actions in one run',
+  earned: 'earned',
+  notEarned: 'not earned yet',
+};
+type OwnKey = keyof typeof OWN_EN;
+const OWN: Record<Lang, Record<OwnKey, string>> = {
+  en: OWN_EN,
+  pt: {
+    skins: 'Personalizar',
+    fullscreen: 'Ecrã inteiro',
+    exitFullscreen: 'Sair do ecrã inteiro',
+    parTime: 'Par de tempo',
+    parActions: 'Par de ações',
+    dualPar: 'Perfeito',
+    dualParHow: 'Tempo + Ações numa só tentativa',
+    earned: 'conquistado',
+    notEarned: 'por conquistar',
+  },
+};
+const own = (key: OwnKey): string => OWN[getLang()][key];
+const MEDAL_NAMES: Record<Medal, OwnKey> = { time: 'parTime', actions: 'parActions', both: 'dualPar' };
 
 /** Clicks this soon after the victory panel appears were aimed at the game. */
 const VICTORY_CLICK_GUARD_MS = 350;
@@ -85,6 +133,9 @@ function formatSeconds(tenths: number): string {
   const seconds = Math.floor(tenths / 10);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
+
+/** The same, tighter, for the line under the level's name. */
+const formatClock = (tenths: number): string => formatSeconds(tenths).replace(' ', '');
 
 const toTenths = (seconds: number): number => Math.floor(seconds * 10 + 1e-6);
 
@@ -131,16 +182,16 @@ class Text {
   }
 }
 
-/** Label plus value in the top right. Formats only when its numeric key changes. */
+/** One live number; its name is only read out. Formats only when its numeric key changes. */
 class Stat {
   readonly root: HTMLElement;
   private readonly value: Text;
   private key = NaN;
   private over = false;
 
-  constructor(label: StringKey, className = 'stat') {
-    this.value = new Text(el('div', 'stat-value'));
-    this.root = el('div', className, '', setLabel(el('div', 'stat-label'), label), this.value.node);
+  constructor(label: StringKey) {
+    this.value = new Text(el('span', 'stat-value'));
+    this.root = el('span', 'stat', '', setLabel(el('span', 'sr-only'), label), this.value.node);
   }
 
   set(key: number, format: (key: number) => string, over = false): void {
@@ -158,16 +209,14 @@ class Stat {
   invalidate(): void {
     this.key = NaN;
   }
-
-  show(visible: boolean): void {
-    if (this.root.hidden === visible) this.root.hidden = !visible;
-  }
 }
 
 interface LevelButton {
   level: LevelDef;
   node: HTMLButtonElement;
-  done: boolean;
+  pips: HTMLElement[];
+  /** As last drawn; see medalBits(). */
+  medals: number;
   current: boolean;
 }
 
@@ -180,47 +229,47 @@ export class HudController {
   // Custom levels
   private custom: 'editor' | 'shared' | null = null;
   private readonly customBar = el('div', 'custom-bar');
-  private readonly editorButtons: HTMLButtonElement[] = [];
   private shareLabels: Text[] = [];
   private shareTimer = 0;
 
+  // Top right, shared by both screens
+  private readonly toolbar = el('div', 'toolbar');
+  private readonly restartButton = button('btn btn-tool btn-restart', null, () => this.callbacks.onRestart());
+  private readonly fullscreenButton = button('btn btn-tool', null, () => this.toggleFullscreen());
+  private readonly menuToggle = button('btn btn-tool', null, () => this.setMenuOpen(this.menu.hidden));
+
   // Playing
   private readonly playing = el('div', 'hud');
-  private readonly levelName = new Text(el('div', 'hud-name'));
-  private readonly levelSubtitle = new Text(el('div', 'hud-subtitle'));
+  private readonly levelId = new Text(el('span', 'hud-id'));
+  private readonly levelName = new Text(el('span', 'hud-title'));
   private readonly zoomStat = new Stat('zoom');
-  private readonly portalStat = new Stat('portal');
-  private readonly timeStat = new Stat('time');
   private readonly actionStat = new Stat('actions');
-  private readonly bestStat = new Stat('best', 'stat stat-best');
-  private readonly muteLabel = new Text(el('span', 'btn-text', t('soundOn')));
-  private readonly muteButton = button('btn btn-quiet btn-mute', null, () => this.callbacks.onToggleMute());
-  private readonly playMapButton = button('btn', 'map', () => this.callbacks.onOpenMap(), 'Esc');
+  private readonly timeStat = new Stat('time');
   private readonly playHint = el('div', 'hud-hint');
+  private hintShown = false;
   private shownLevel: LevelDef | null = null;
 
   // Overworld
   private readonly overworld = el('div', 'hud');
-  private readonly mapTitle = new Text(el('div', 'hud-name', 'PARALLAX'));
-  private readonly mapSubtitle = new Text(el('div', 'hud-subtitle'));
-  private readonly mapTime = new Stat('bestTime');
-  private readonly mapActions = new Stat('fewestActions');
+  private readonly mapCount = new Text(el('div', 'hud-count'));
   private readonly picker = el('div', 'level-picker');
   private readonly pickerLabel = new Text(el('span'));
-  private readonly pickerToggle = button('btn', null, () => this.setPickerOpen(this.picker.hidden));
+  private readonly pickerToggle = button('btn btn-tool', null, () => this.setPickerOpen(this.picker.hidden));
   /** done * 1000 + total, as last written in the toggle. */
   private pickerCount = -1;
   private pickerLevels: LevelDef[] | null = null;
   private levelButtons: LevelButton[] = [];
-  /** Level whose picker button is under the mouse. */
-  private pointedLevel: LevelDef | null = null;
 
-  // Tuning
-  private readonly drawer = el('div', 'drawer');
-  private readonly drawerBody = el('div', 'drawer-body');
-  private readonly drawerToggle = button('drawer-toggle', 'tune', () =>
-    this.setDrawerOpen(this.drawer.dataset.open !== 'true'),
-  );
+  // Menu
+  private readonly menu = el('div', 'drawer');
+  private readonly menuMap = this.menuItem('map', () => this.callbacks.onOpenMap(), 'Esc');
+  private readonly menuCommunity = this.menuItem('community', () => this.callbacks.onOpenCommunity?.());
+  private readonly menuSkins = this.menuItem(null, () => this.callbacks.onOpenSkins?.());
+  private readonly menuSkinsLabel = new Text(this.menuSkins.appendChild(el('span', '', own('skins'))));
+  private readonly menuEditor = this.menuItem('editor', () => this.callbacks.onOpenEditor?.());
+  private readonly muteLabel = new Text(el('span', '', t('soundOn')));
+  private readonly muteButton = button('menu-item btn-mute', null, () => this.callbacks.onToggleMute());
+  private readonly tune = el('details', 'tune');
   private readonly sliders = new Map<NumberKey, { input: HTMLInputElement; output: Text; spec: SliderSpec }>();
   private readonly toggles = new Map<ToggleKey, HTMLInputElement>();
   private readonly langButtons = new Map<Lang, HTMLButtonElement>();
@@ -259,7 +308,8 @@ export class HudController {
 
     this.buildPlaying();
     this.buildOverworld();
-    this.buildDrawer();
+    this.buildToolbar();
+    this.buildMenu();
     this.victory.setAttribute('role', 'dialog');
     setLabel(this.victory, 'levelComplete', 'aria-label');
     this.playing.hidden = true;
@@ -269,7 +319,7 @@ export class HudController {
     this.notice.setAttribute('role', 'status');
     this.communityRecord.setAttribute('aria-live', 'polite');
     this.communityBox.append(this.communityRecord, el('div', 'community-actions', '', this.likeButton, this.communityButton));
-    mount.replaceChildren(this.playing, this.overworld, this.drawer, this.victory, this.notice);
+    mount.replaceChildren(this.playing, this.overworld, this.toolbar, this.picker, this.menu, this.victory, this.notice);
 
     // A control clicked with the mouse gives focus back, so Space and Tab stay with the game.
     mount.addEventListener('click', (e) => {
@@ -279,22 +329,25 @@ export class HudController {
     window.addEventListener('keydown', this.onEscape, { capture: true });
   }
 
-  /** The level panel gives way as soon as the player touches anything else. */
+  /** An open panel gives way as soon as the player touches anything else. */
   private readonly onOutsidePointer = (e: PointerEvent): void => {
-    if (this.picker.hidden) return;
     const path = e.composedPath();
     if (!path.includes(this.picker) && !path.includes(this.pickerToggle)) this.setPickerOpen(false);
+    // Tuning is done while playing, so the menu stays for as long as the sliders are out.
+    if (!this.tune.open && !path.includes(this.menu) && !path.includes(this.menuToggle)) this.setMenuOpen(false);
   };
 
   private readonly onEscape = (e: KeyboardEvent): void => {
-    if (e.key !== 'Escape' || this.picker.hidden) return;
+    if (e.key !== 'Escape' || (this.picker.hidden && this.menu.hidden)) return;
     // Escape inside another dialog, such as the problem report, belongs to that dialog.
     const target = e.target as Node | null;
     if (target !== document.body && !this.mount.contains(target)) return;
     e.preventDefault();
-    const hadFocus = this.picker.contains(document.activeElement);
+    const [panel, toggle] = this.menu.hidden ? [this.picker, this.pickerToggle] : [this.menu, this.menuToggle];
+    const hadFocus = panel.contains(document.activeElement);
     this.setPickerOpen(false);
-    if (hadFocus) this.pickerToggle.focus();
+    this.setMenuOpen(false);
+    if (hadFocus) toggle.focus();
   };
 
   // -------------------------------------------------------------- Language
@@ -306,10 +359,11 @@ export class HudController {
     this.syncLanguageButtons();
     this.resetShareLabels();
 
+    this.menuSkinsLabel.set(own('skins'));
+    this.syncFullscreen();
+
     // Numbers change too: the decimal mark depends on the language.
-    for (const stat of [this.zoomStat, this.portalStat, this.timeStat, this.actionStat, this.bestStat, this.mapTime]) {
-      stat.invalidate();
-    }
+    for (const stat of [this.zoomStat, this.timeStat]) stat.invalidate();
     const { tuning } = this;
     this.tuning = null;
     if (tuning) this.syncTuning(tuning);
@@ -360,10 +414,12 @@ export class HudController {
     if (mode === this.mode) return;
     this.mode = mode;
     this.setPickerOpen(false);
+    this.setMenuOpen(false);
     this.playing.hidden = mode !== 'playing';
     this.overworld.hidden = mode !== 'overworld';
-    // Tuning only makes sense where there is something to zoom.
-    this.drawer.hidden = this.playing.hidden && this.overworld.hidden;
+    this.restartButton.hidden = this.playing.hidden;
+    this.pickerToggle.hidden = this.overworld.hidden;
+    this.syncMenu();
   }
 
   // -------------------------------------------------------------- Custom levels
@@ -392,9 +448,7 @@ export class HudController {
     }
     this.customBar.replaceChildren(...items);
     this.customBar.hidden = items.length === 0;
-    this.mount.classList.toggle('has-custom-bar', items.length > 0);
-    this.playMapButton.hidden = next === 'shared';
-    for (const node of this.editorButtons) node.hidden = !onOpenEditor || next !== null;
+    this.syncMenu();
   }
 
   /** Call once the clipboard write settles; the share button says how it went. */
@@ -418,24 +472,6 @@ export class HudController {
     return node;
   }
 
-  private editorButton(): HTMLButtonElement {
-    const node = button('btn btn-editor', 'editor', () => this.callbacks.onOpenEditor?.());
-    node.hidden = !this.callbacks.onOpenEditor;
-    this.editorButtons.push(node);
-    return node;
-  }
-
-  /** Community and Editor share one box, so phones can place them as a single grid item. */
-  private navButtons(): HTMLElement {
-    const community = button('btn btn-community', 'community', (e) => {
-      // Blurred first, so closing the hub doesn't hand Space back to this button.
-      if (e.detail > 0) community.blur();
-      this.callbacks.onOpenCommunity?.();
-    });
-    community.hidden = !this.callbacks.onOpenCommunity;
-    return el('div', 'hud-nav', '', community, this.editorButton());
-  }
-
   /** A short message that isn't tied to a level, such as a link that could not be opened. */
   showNotice(text: string): void {
     window.clearTimeout(this.noticeTimer);
@@ -444,133 +480,133 @@ export class HudController {
     this.noticeTimer = window.setTimeout(() => (this.notice.hidden = true), NOTICE_MS);
   }
 
+  // -------------------------------------------------------------- Toolbar
+
+  private buildToolbar(): void {
+    this.restartButton.textContent = 'R';
+    this.restartButton.dataset.shortcut = 'R';
+    setLabel(this.restartButton, 'restart', 'aria-label', 'title');
+    this.restartButton.hidden = true;
+    this.pickerToggle.hidden = true;
+
+    this.fullscreenButton.hidden =
+      !document.fullscreenEnabled || typeof document.documentElement.requestFullscreen !== 'function';
+    // Escape and the browser's own menu also leave fullscreen, so the icon follows the event.
+    document.addEventListener('fullscreenchange', () => this.syncFullscreen());
+    this.syncFullscreen();
+
+    this.toolbar.append(this.restartButton, this.pickerToggle, this.fullscreenButton, this.menuToggle);
+  }
+
+  private toggleFullscreen(): void {
+    const change = document.fullscreenElement
+      ? document.exitFullscreen()
+      : document.documentElement.requestFullscreen();
+    // Refused by the browser: nothing changes, and the button still says so.
+    change.catch(() => {});
+  }
+
+  private syncFullscreen(): void {
+    const active = document.fullscreenElement !== null;
+    const label = own(active ? 'exitFullscreen' : 'fullscreen');
+    this.fullscreenButton.innerHTML = active ? EXIT_FULLSCREEN_ICON : FULLSCREEN_ICON;
+    this.fullscreenButton.title = label;
+    this.fullscreenButton.setAttribute('aria-label', label);
+  }
+
   // -------------------------------------------------------------- Playing
 
+  /** Runs every frame: the DOM is only touched when a value changes. */
   updatePlaying(state: SimState, record: LevelRecord | undefined, tuning: TuningConfig): void {
     const level = state.levelDef;
+    // The sandbox has no pars to beat.
+    const free = level.chapter === SANDBOX_CHAPTER;
     if (level !== this.shownLevel) {
       this.shownLevel = level;
-      this.levelName.set(this.custom || level.chapter === SANDBOX_CHAPTER ? levelText(levelName(level)) : `${level.id}  ${levelName(level)}`);
-      this.levelSubtitle.set(levelText(levelSubtitle(level)));
-      this.portalStat.invalidate();
+      const campaign = !this.custom && !free;
+      this.levelId.node.hidden = !campaign;
+      this.levelId.set(campaign ? level.id : '');
+      this.levelName.set(levelText(levelName(level)));
+      const color = getChapters().find((chapter) => chapter.id === level.chapter)?.color;
+      this.playing.style.setProperty('--chapter', color ?? 'var(--text)');
       this.actionStat.invalidate();
     }
 
-    // The sandbox has no pars to beat.
-    const free = level.chapter === SANDBOX_CHAPTER;
     const { zoom } = state.camera;
     this.zoomStat.set(zoom < 10 ? Math.round(zoom * 100) : Math.round(zoom * 10) * 10, formatZoom);
-    this.portalStat.set(0, () => `${trimmed(level.portal.targetZoomMin)}–${trimmed(level.portal.targetZoomMax)}×`);
-    this.timeStat.set(toTenths(state.elapsedTime), formatSeconds, !free && state.elapsedTime > level.parTime);
     this.actionStat.set(
       state.actionCount,
       (count) => (free ? String(count) : `${count}/${level.parActions}`),
       !free && state.actionCount > level.parActions,
     );
+    this.timeStat.set(toTenths(state.elapsedTime), formatClock, !free && state.elapsedTime > level.parTime);
 
-    const best = record?.completed ? record : undefined;
-    this.bestStat.show(best !== undefined);
-    // Whoever has finished the level knows the controls.
-    if (this.playHint.hidden !== (best !== undefined)) this.playHint.hidden = best !== undefined;
-    if (best) this.bestStat.set(toTenths(best.bestTime), formatSeconds);
+    // Only a new player's first moves need the controls spelled out.
+    const hint = !this.custom && level.id === '1-1' && state.actionCount < HINT_ACTIONS && !record?.completed;
+    if (hint !== this.hintShown) {
+      this.hintShown = hint;
+      this.playHint.classList.toggle('is-shown', hint);
+    }
     this.syncTuning(tuning);
   }
 
   private buildPlaying(): void {
-    this.muteButton.innerHTML = SPEAKER_ICON;
-    this.muteButton.append(this.muteLabel.node, el('span', 'kbd', 'M'));
     setLabel(this.playHint, this.controlHint);
     this.customBar.hidden = true;
-    this.bestStat.show(false);
-
     this.playing.append(
       el(
         'div',
         'hud-bar',
         '',
-        el('div', 'hud-level', '', this.levelName.node, this.levelSubtitle.node),
+        el(
+          'div',
+          'hud-level',
+          '',
+          el('div', 'hud-name', '', this.levelId.node, this.levelName.node),
+          el('div', 'hud-stats', '', this.zoomStat.root, this.actionStat.root, this.timeStat.root),
+        ),
         this.customBar,
-        el(
-          'div',
-          'hud-side',
-          '',
-          el(
-            'div',
-            'hud-stats',
-            '',
-            this.zoomStat.root,
-            this.portalStat.root,
-            this.timeStat.root,
-            this.actionStat.root,
-            this.bestStat.root,
-          ),
-          this.navButtons(),
-        ),
       ),
-      el(
-        'div',
-        'hud-bottom',
-        '',
-        this.playHint,
-        el(
-          'div',
-          'hud-actions',
-          '',
-          button('btn', 'restart', () => this.callbacks.onRestart(), 'R'),
-          this.playMapButton,
-          this.muteButton,
-        ),
-      ),
+      this.playHint,
     );
   }
 
   // -------------------------------------------------------------- Overworld
 
+  /** The map itself names the level under the cursor and shows its results. */
   updateOverworld(levels: LevelDef[], records: Record<string, LevelRecord>, hoveredLevel: LevelDef | null): void {
     if (levels !== this.pickerLevels) this.buildPicker(levels);
 
-    const level = this.pointedLevel ?? hoveredLevel;
     let done = 0;
     let total = 0;
     for (const item of this.levelButtons) {
-      const completed = records[item.level.id]?.completed === true;
+      const medals = medalBits(item.level, records[item.level.id]);
       if (item.level.chapter !== SANDBOX_CHAPTER) {
         total++;
-        if (completed) done++;
+        if (medals & COMPLETED_BIT) done++;
       }
-      if (completed !== item.done) {
-        item.done = completed;
-        item.node.classList.toggle('is-done', completed);
-        item.node.setAttribute('aria-label', levelLabel(item.level, completed));
+      if (medals !== item.medals) {
+        item.medals = medals;
+        item.node.classList.toggle('is-done', (medals & COMPLETED_BIT) !== 0);
+        item.pips.forEach((node, i) => node.classList.toggle('is-earned', (medals & (1 << i)) !== 0));
+        item.node.setAttribute('aria-label', levelLabel(item.level, medals));
       }
-      const current = item.level === level;
+      const current = item.level === hoveredLevel;
       if (current !== item.current) {
         item.current = current;
         item.node.classList.toggle('is-current', current);
       }
     }
 
-    this.mapTitle.set(level ? levelName(level) : 'PARALLAX');
-    this.mapSubtitle.set(level ? levelSubtitle(level) : t('mapHint'));
     const count = done * 1000 + total;
     if (count !== this.pickerCount) {
       this.pickerCount = count;
+      this.mapCount.set(`${done}/${total}`);
       this.pickerLabel.set(`${t('levels')} (${done}/${total})`);
-    }
-
-    const record = level ? records[level.id] : undefined;
-    const best = record?.completed ? record : undefined;
-    this.mapTime.show(best !== undefined);
-    this.mapActions.show(best !== undefined);
-    if (best) {
-      this.mapTime.set(toTenths(best.bestTime), formatSeconds);
-      this.mapActions.set(best.bestActions, String);
     }
   }
 
   private buildOverworld(): void {
-    this.mapTime.show(false);
-    this.mapActions.show(false);
     this.picker.id = 'level-picker';
     this.picker.hidden = true;
     this.picker.setAttribute('role', 'group');
@@ -578,69 +614,42 @@ export class HudController {
     this.pickerToggle.append(this.pickerLabel.node);
     this.pickerToggle.setAttribute('aria-controls', this.picker.id);
     this.pickerToggle.setAttribute('aria-expanded', 'false');
-
-    this.overworld.append(
-      el(
-        'div',
-        'hud-bar',
-        '',
-        el('div', 'hud-level', '', this.mapTitle.node, this.mapSubtitle.node),
-        el(
-          'div',
-          'hud-side',
-          '',
-          el('div', 'hud-stats', '', this.mapTime.root, this.mapActions.root),
-          this.navButtons(),
-        ),
-      ),
-      el(
-        'div',
-        'hud-bottom',
-        '',
-        this.picker,
-        setLabel(el('div', 'hud-hint'), this.controlHint),
-        el('div', 'hud-actions', '', this.pickerToggle),
-      ),
-    );
+    this.overworld.append(el('div', 'hud-bar', '', this.mapCount.node));
   }
 
   private setPickerOpen(open: boolean): void {
-    // A button that disappears under the mouse never reports the mouse leaving.
-    this.pointedLevel = null;
     if (open === !this.picker.hidden) return;
-    if (open) this.setDrawerOpen(false);
+    if (open) this.setMenuOpen(false);
     this.picker.hidden = !open;
-    this.mount.classList.toggle('has-picker', open);
     this.pickerToggle.setAttribute('aria-expanded', String(open));
   }
 
   private buildPicker(levels: LevelDef[]): void {
     this.pickerLevels = levels;
-    this.pointedLevel = null;
     this.levelButtons = [];
     const groups: HTMLElement[] = [];
 
     for (const chapter of getChapters()) {
-      const own = levels.filter((level) => level.chapter === chapter.id);
-      if (own.length === 0) continue;
-      const row = el('div', 'level-group-row');
-      for (const level of own) {
-        const text = chapter.id === SANDBOX_CHAPTER ? t('free') : String(level.indexInChapter);
-        const node = button('btn btn-level', null, () => {
+      const chapterLevels = levels.filter((level) => level.chapter === chapter.id);
+      if (chapterLevels.length === 0) continue;
+      const sandbox = chapter.id === SANDBOX_CHAPTER;
+      const group = el('div', 'level-group', '', el('div', 'level-group-name', chapter.name));
+      group.style.setProperty('--chapter', chapter.color);
+      for (const level of chapterLevels) {
+        const pips = sandbox ? [] : MEDALS.map(pip);
+        const node = button('level-row', null, () => {
           this.setPickerOpen(false);
           this.callbacks.onSelectLevel(level.id);
         });
-        node.textContent = text;
-        node.setAttribute('aria-label', levelLabel(level, false));
-        node.addEventListener('pointerenter', () => (this.pointedLevel = level));
-        node.addEventListener('pointerleave', () => {
-          if (this.pointedLevel === level) this.pointedLevel = null;
-        });
-        row.append(node);
-        this.levelButtons.push({ level, node, done: false, current: false });
+        node.append(
+          el('span', 'level-number', sandbox ? '–' : String(level.indexInChapter)),
+          el('span', 'level-row-name', sandbox ? t('free') : levelName(level)),
+          el('span', 'pips', '', ...pips),
+        );
+        node.setAttribute('aria-label', levelLabel(level));
+        group.append(node);
+        this.levelButtons.push({ level, node, pips, medals: 0, current: false });
       }
-      const group = el('div', 'level-group', '', el('div', 'level-group-name', chapter.name), row);
-      group.style.setProperty('--chapter', chapter.color);
       groups.push(group);
     }
     this.picker.replaceChildren(...groups);
@@ -648,6 +657,7 @@ export class HudController {
 
   // -------------------------------------------------------------- Victory
 
+  /** `bothPar` defaults to both flags, which describe the same run. */
   showVictory(
     level: LevelDef,
     time: number,
@@ -655,9 +665,11 @@ export class HudController {
     parTime: boolean,
     parActions: boolean,
     isFinalLevel: boolean,
+    bothPar: boolean = parTime && parActions,
   ): void {
     const { onRestart, onOpenMap, onNextLevel, onOpenEditor, onBackToEditor, onCopyShareLink } = this.callbacks;
-    this.victoryArgs = [level, time, actions, parTime, parActions, isFinalLevel];
+    this.victoryArgs = [level, time, actions, parTime, parActions, isFinalLevel, bothPar];
+    this.setMenuOpen(false);
     this.setCommunityVictory(null);
     const act = (run: () => void) => (e: MouseEvent) => {
       if (this.isGuardedClick(e)) return;
@@ -699,9 +711,12 @@ export class HudController {
           'div',
           'result-list',
           '',
-          result(sandbox ? t('time') : `${t('time')} (par ${level.parTime} s)`, formatSeconds(toTenths(time)), !sandbox && parTime),
-          result(sandbox ? t('actions') : `${t('actions')} (par ${level.parActions})`, String(actions), !sandbox && parActions),
+          result(sandbox ? t('time') : `${t('time')} (par ${trimmed(level.parTime)} s)`, formatSeconds(toTenths(time))),
+          result(sandbox ? t('actions') : `${t('actions')} (par ${level.parActions})`, String(actions)),
         ),
+        ...(sandbox
+          ? []
+          : [el('div', 'medals', '', medalBadge('time', parTime), medalBadge('actions', parActions), medalBadge('both', bothPar))]),
         this.communityBox,
         actionsRow,
       ),
@@ -766,12 +781,64 @@ export class HudController {
     this.callbacks.onTuningChange({ ...next });
   }
 
-  private buildDrawer(): void {
-    const body = this.drawerBody;
-    body.id = 'tuning-drawer';
-    body.inert = true;
-    body.append(this.languageField());
+  // -------------------------------------------------------------- Menu
 
+  private buildMenu(): void {
+    this.menu.id = 'hud-menu';
+    this.menu.hidden = true;
+    this.menu.setAttribute('role', 'group');
+    this.menu.setAttribute('aria-label', 'Menu');
+    this.menuToggle.innerHTML = MENU_ICON;
+    this.menuToggle.title = 'Menu';
+    this.menuToggle.setAttribute('aria-label', 'Menu');
+    this.menuToggle.setAttribute('aria-controls', this.menu.id);
+    this.menuToggle.setAttribute('aria-expanded', 'false');
+
+    this.muteButton.innerHTML = SPEAKER_ICON;
+    this.muteButton.append(this.muteLabel.node, el('span', 'kbd', 'M'));
+
+    setLabel(this.tune.appendChild(el('summary', 'menu-item')), 'tune');
+    this.tune.append(this.buildTuning());
+
+    this.menu.append(
+      el('div', 'menu-group', '', this.menuMap, this.menuCommunity, this.menuSkins, this.menuEditor),
+      el('div', 'menu-group', '', this.muteButton, this.languageField()),
+      this.tune,
+    );
+    this.syncMenu();
+  }
+
+  /** Closes the menu first, so it isn't still open on the way back from another screen. */
+  private menuItem(label: StringKey | null, run: () => void, key?: string): HTMLButtonElement {
+    const open = (e: MouseEvent): void => {
+      // Blurred first, so closing the hub doesn't hand Space back to this button.
+      if (e.detail > 0) node.blur();
+      this.setMenuOpen(false);
+      run();
+    };
+    const node = button('menu-item', label, open, key);
+    return node;
+  }
+
+  /** Shows only the destinations that make sense on this screen and that the host can open. */
+  private syncMenu(): void {
+    const { onOpenCommunity, onOpenSkins, onOpenEditor } = this.callbacks;
+    // A custom level has its own buttons for these in the bar.
+    this.menuMap.hidden = this.mode !== 'playing' || this.custom === 'shared';
+    this.menuEditor.hidden = !onOpenEditor || this.custom !== null;
+    this.menuCommunity.hidden = !onOpenCommunity;
+    this.menuSkins.hidden = !onOpenSkins;
+  }
+
+  private setMenuOpen(open: boolean): void {
+    if (open === !this.menu.hidden) return;
+    if (open) this.setPickerOpen(false);
+    this.menu.hidden = !open;
+    this.menuToggle.setAttribute('aria-expanded', String(open));
+  }
+
+  private buildTuning(): HTMLElement {
+    const body = el('div', 'tune-body');
     for (const spec of SLIDERS) {
       const input = el('input');
       input.type = 'range';
@@ -800,19 +867,8 @@ export class HudController {
       this.toggles.set(key, input);
       body.append(el('div', 'field field-check', '', fieldLabel(label, input.id), input));
     }
-    body.append(button('btn drawer-reset', 'reset', () => this.callbacks.onResetTuning()));
-
-    this.drawerToggle.setAttribute('aria-expanded', 'false');
-    this.drawerToggle.setAttribute('aria-controls', body.id);
-    this.drawer.dataset.open = 'false';
-    this.drawer.append(this.drawerToggle, body);
-  }
-
-  private setDrawerOpen(open: boolean): void {
-    if (open) this.setPickerOpen(false);
-    this.drawer.dataset.open = String(open);
-    this.drawerToggle.setAttribute('aria-expanded', String(open));
-    this.drawerBody.inert = !open;
+    body.append(button('btn tune-reset', 'reset', () => this.callbacks.onResetTuning()));
+    return body;
   }
 }
 
@@ -825,9 +881,23 @@ function trimmed(value: number): string {
   return localDecimal(String(value));
 }
 
-function levelLabel(level: LevelDef, completed: boolean): string {
+function levelLabel(level: LevelDef, medals = 0): string {
   const name = level.chapter === SANDBOX_CHAPTER ? levelName(level) : `${level.id} ${levelName(level)}`;
-  return completed ? `${name}, ${t('completed')}` : name;
+  if (!(medals & COMPLETED_BIT)) return name;
+  const earned = MEDALS.filter((_, i) => medals & (1 << i)).map((medal) => own(MEDAL_NAMES[medal]));
+  return [name, t('completed'), ...earned].join(', ');
+}
+
+/** Which medals a record holds: one bit each in the order of MEDALS, plus COMPLETED_BIT. */
+function medalBits(level: LevelDef, record: LevelRecord | undefined): number {
+  if (!record?.completed) return 0;
+  if (level.chapter === SANDBOX_CHAPTER) return COMPLETED_BIT;
+  return (
+    COMPLETED_BIT |
+    (record.bestTime <= level.parTime ? 1 : 0) |
+    (record.bestActions <= level.parActions ? 2 : 0) |
+    (record.bothPar ? 4 : 0)
+  );
 }
 
 function fieldLabel(key: StringKey, forId: string): HTMLLabelElement {
@@ -836,12 +906,24 @@ function fieldLabel(key: StringKey, forId: string): HTMLLabelElement {
   return label;
 }
 
-function result(label: string, value: string, par: boolean): HTMLElement {
-  return el(
-    'div',
-    'result',
-    '',
-    el('span', 'result-label', label),
-    el('span', par ? 'result-value is-par' : 'result-value', par ? `✓ ${value}` : value),
-  );
+function result(label: string, value: string): HTMLElement {
+  return el('div', 'result', '', el('span', 'result-label', label), el('span', 'result-value', value));
+}
+
+/** One medal shape. `.is-earned` on it, or on a parent, fills it in. */
+function pip(medal: Medal): HTMLElement {
+  const node = el('span', `pip pip-${medal}`);
+  node.setAttribute('aria-hidden', 'true');
+  node.innerHTML = medal === 'both' ? STAR_ICON : DIAMOND_ICON;
+  return node;
+}
+
+function medalBadge(medal: Medal, earned: boolean): HTMLElement {
+  const name = own(MEDAL_NAMES[medal]);
+  const node = el('div', earned ? 'medal is-earned' : 'medal', '', pip(medal), el('span', 'medal-name', name));
+  const how = medal === 'both' ? `${own('dualParHow')}, ` : '';
+  node.setAttribute('role', 'img');
+  node.setAttribute('aria-label', `${name}: ${earned ? own('earned') : how + own('notEarned')}`);
+  if (medal === 'both' && !earned) node.title = own('dualParHow');
+  return node;
 }
