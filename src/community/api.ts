@@ -124,6 +124,28 @@ function messageFor(status: number): string {
   return t('errorRefused');
 }
 
+/** The server's own error codes come first; anything else is described by its status. */
+function refusal(status: number, body: unknown, publishing: boolean): string {
+  const error = isObject(body) ? body.error : null;
+  switch (error) {
+    case 'verification_required':
+    case 'duplicate_level':
+    case 'catalog_full':
+      return t(error);
+    case 'rate_limited': {
+      // Other actions share the code, but only publishing has a daily limit.
+      if (!publishing) return messageFor(status);
+      const sec = isObject(body) ? numberOrNull(body.retryAfterSec) : null;
+      if (sec === null || sec <= 0) return t('rate_limited');
+      const minutes = Math.ceil(sec / 60);
+      const wait = minutes < 60 ? `${minutes} min` : `${Math.ceil(minutes / 60)}h`;
+      return t('rateLimitedWait').replace('{wait}', wait);
+    }
+    default:
+      return messageFor(status);
+  }
+}
+
 async function request(method: 'GET' | 'POST' | 'DELETE', path: string, body?: Json): Promise<Json> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -135,7 +157,11 @@ async function request(method: 'GET' | 'POST' | 'DELETE', path: string, body?: J
       cache: 'no-store',
       signal: controller.signal,
     });
-    if (!response.ok) throw new ApiError(messageFor(response.status), response.status);
+    if (!response.ok) {
+      const refused: unknown = await response.json().catch(() => null);
+      const publishing = method === 'POST' && path === '/levels';
+      throw new ApiError(refusal(response.status, refused, publishing), response.status);
+    }
     // Read as text first: a dropped connection and a page that is not JSON are different errors.
     const text = await response.text();
     let data: unknown;

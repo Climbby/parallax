@@ -188,6 +188,23 @@ const EN = {
   linkCopied: 'Link copied!',
   levelFull: 'The level is full.',
   dragToDraw: 'Drag to draw.',
+  spike: 'Spikes',
+  chasm: 'Chasm',
+  chasmMaxZoom: 'Crossable up to zoom',
+
+  // Menu and medals
+  skins: 'Skins',
+  menu: 'Menu',
+  fullscreen: 'Fullscreen',
+  bothPar: 'Gold medal',
+  bothParHint: 'Meet both pars in a single run',
+
+  // Publishing refusals, named after the server's error codes
+  verification_required: 'Beat the level first to verify before publishing.',
+  duplicate_level: 'This level is already published in the Community.',
+  catalog_full: 'The community catalog is currently full.',
+  rate_limited: 'Daily publish limit reached. Try again later.',
+  rateLimitedWait: 'Daily publish limit reached. Try again in {wait}.',
 };
 
 export type StringKey = keyof typeof EN;
@@ -368,6 +385,21 @@ const PT: Record<StringKey, string> = {
   linkCopied: 'Link copiado!',
   levelFull: 'O nível está cheio.',
   dragToDraw: 'Arrasta para desenhar.',
+  spike: 'Espinhos',
+  chasm: 'Abismo',
+  chasmMaxZoom: 'Atravessável até ao zoom',
+
+  skins: 'Skins',
+  menu: 'Menu',
+  fullscreen: 'Ecrã inteiro',
+  bothPar: 'Medalha de ouro',
+  bothParHint: 'Cumpre os dois pares numa só tentativa',
+
+  verification_required: 'Passa o nível primeiro para verificar antes de publicar.',
+  duplicate_level: 'Este nível já foi publicado na Comunidade.',
+  catalog_full: 'O catálogo comunitário atingiu o limite.',
+  rate_limited: 'Limite diário atingido. Tenta novamente mais tarde.',
+  rateLimitedWait: 'Limite diário atingido. Tenta novamente em {wait}.',
 };
 
 const STRINGS: Record<Lang, Record<StringKey, string>> = { pt: PT, en: EN };

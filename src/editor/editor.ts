@@ -9,7 +9,7 @@ import {
   worldToScreen,
   type Viewport,
 } from '../engine/camera';
-import { createSimState, DEFAULT_SHATTER_SPEED } from '../engine/simulation';
+import { createSimState, DEFAULT_CHASM_MAX_ZOOM, DEFAULT_SHATTER_SPEED } from '../engine/simulation';
 import { langTag, relabel, setLabel, t, type StringKey } from '../i18n';
 import { Renderer } from '../render/renderer';
 import type { AnchorPin, CameraState, HintText, LevelDef, SimState, Vec2, Zone } from '../types';
@@ -46,16 +46,18 @@ export type EditorTool =
   | 'solid'
   | 'crystal'
   | 'door'
+  | 'spike'
   | 'switch'
   | 'slingshot'
   | 'sentinel'
   | 'anchor'
   | 'inverted'
   | 'macro_fog'
+  | 'chasm'
   | 'start'
   | 'portal';
 
-type RectTool = 'solid' | 'crystal' | 'door' | 'inverted' | 'macro_fog';
+type RectTool = 'solid' | 'crystal' | 'door' | 'spike' | 'inverted' | 'macro_fog' | 'chasm';
 
 interface Box {
   x: number;
@@ -130,12 +132,14 @@ const TOOLS: ToolSpec[] = [
   { id: 'solid', label: 'wall', key: '1', code: 'Digit1', color: '#94A3B8', icon: 'M3 5.5h14v9H3zM6 10.5v-2h2M14 9.5v2h-2' },
   { id: 'crystal', label: 'crystal', key: '2', code: 'Digit2', color: '#22D3EE', icon: 'M3 5.5h14v9H3zM3 14.5l4.5-9 4.5 9 5-9' },
   { id: 'door', label: 'door', key: '3', code: 'Digit3', color: '#F9734E', icon: 'M3 5.5h14v9H3zM6.5 5.5v9M10 5.5v9M13.5 5.5v9' },
+  { id: 'spike', label: 'spike', key: 'S', code: 'KeyS', color: '#FB3B5C', icon: 'M3 15h14M3 15l2.33-9 2.33 9L10 6l2.33 9 2.34-9L17 15' },
   { id: 'switch', label: 'lock', key: '4', code: 'Digit4', color: '#FBBF24', icon: 'M10 2.5l7.5 7.5-7.5 7.5L2.5 10zM10 7l3 3-3 3-3-3z' },
   { id: 'slingshot', label: 'slingshot', key: '5', code: 'Digit5', color: '#F59E0B', icon: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M8.5 7l3 3-3 3' },
   { id: 'sentinel', label: 'eye', key: '6', code: 'Digit6', color: '#F43F5E', icon: 'M2 10q8-10 16 0-8 10-16 0zM10 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4' },
   { id: 'anchor', label: 'anchor', key: '7', code: 'Digit7', color: '#38BDF8', icon: 'M10 6a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 2v6M10 12v6M2 10h6M12 10h6' },
   { id: 'inverted', label: 'inverted', key: '8', code: 'Digit8', color: '#A855F7', icon: 'M3 7.5h13l-3.5-4M17 12.5H4l3.5 4' },
   { id: 'macro_fog', label: 'fog', key: '9', code: 'Digit9', color: '#8391A7', icon: 'M3 5.5h14M3 10h3M8.5 10h8.5M3 14.5h9M14.5 14.5H17' },
+  { id: 'chasm', label: 'chasm', key: 'C', code: 'KeyC', color: '#818CF8', icon: 'M2 6h5l1.5 11M18 6h-5l-1.5 11M7 6q3-3 6 0' },
   { id: 'start', label: 'start', key: '0', code: 'Digit0', color: COLOR.text, icon: 'M10 5.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9M10 1v3M10 16v3M1 10h3M16 10h3M10 9v2' },
   { id: 'portal', label: 'portal', key: 'P', code: 'KeyP', color: '#34D399', icon: 'M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7' },
 ];
@@ -171,7 +175,15 @@ const distance = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
 const midpoint = (a: Vec2, b: Vec2): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
 function isRectTool(tool: EditorTool): tool is RectTool {
-  return tool === 'solid' || tool === 'crystal' || tool === 'door' || tool === 'inverted' || tool === 'macro_fog';
+  return (
+    tool === 'solid' ||
+    tool === 'crystal' ||
+    tool === 'door' ||
+    tool === 'spike' ||
+    tool === 'inverted' ||
+    tool === 'macro_fog' ||
+    tool === 'chasm'
+  );
 }
 
 function isRect(entity: Entity): entity is RectEntity {
@@ -575,6 +587,7 @@ export class LevelEditor {
       case 'wall': {
         const { item } = entity;
         if (item.kind === 'solid') return { title: t('wall'), removable: true, fields: [] };
+        if (item.kind === 'spike') return { title: t('spike'), removable: true, fields: [] };
         if (item.kind === 'door') return { title: t('door'), removable: true, fields: [lockField(item)] };
         return {
           title: t('crystal'),
@@ -594,6 +607,22 @@ export class LevelEditor {
       case 'zone': {
         const { item } = entity;
         if (item.kind === 'inverted') return { title: t('invertedZone'), removable: true, fields: [] };
+        if (item.kind === 'chasm') {
+          return {
+            title: t('chasm'),
+            removable: true,
+            fields: [
+              {
+                label: t('chasmMaxZoom'),
+                get: () => item.chasmMaxZoom ?? DEFAULT_CHASM_MAX_ZOOM,
+                set: (v: number) => (item.chasmMaxZoom = v),
+                min: LIMITS.chasmMin,
+                max: LIMITS.chasmMax,
+                step: 0.1,
+              },
+            ],
+          };
+        }
         return {
           title: t('fog'),
           removable: true,
@@ -1029,10 +1058,11 @@ export class LevelEditor {
 
   private createRect(tool: RectTool, at: Vec2): RectEntity {
     const { level } = this;
-    if (tool === 'inverted' || tool === 'macro_fog') {
+    if (tool === 'inverted' || tool === 'macro_fog' || tool === 'chasm') {
       const item: Zone = { id: newId('zona', level.zones), ...at, w: 0, h: 0, kind: tool };
       // The fog is up at the current zoom and lifts a little closer in.
       if (tool === 'macro_fog') item.fogMaxZoom = limitZoom(nice(this.camera.zoom * 1.5));
+      if (tool === 'chasm') item.chasmMaxZoom = DEFAULT_CHASM_MAX_ZOOM;
       return { kind: 'zone', item };
     }
     const item: LevelDef['walls'][number] = { id: newId('parede', level.walls), ...at, w: 0, h: 0, kind: tool };

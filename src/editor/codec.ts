@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { DEFAULT_CHASM_MAX_ZOOM } from '../engine/simulation';
 import { SANDBOX_CHAPTER } from '../levels/chapters';
 import { LEVELS } from '../levels/levels';
 import type { HintText, LevelDef, Wall, Zone } from '../types';
@@ -31,6 +32,8 @@ export const LIMITS = {
   chargeMax: 60,
   boostMin: 1,
   boostMax: 10,
+  chasmMin: 0.2,
+  chasmMax: 20,
   nameLength: 40,
   lockLength: 16,
   textLength: 120,
@@ -44,8 +47,8 @@ const VERSION = 1;
 const WEB_URL = 'https://parallax.guessitgame.me/';
 /** Where the game's own address makes a good link. */
 const SHARE_HOSTS = ['parallax.guessitgame.me', 'climbby.github.io'];
-const WALL_KINDS: Wall['kind'][] = ['solid', 'crystal', 'door'];
-const ZONE_KINDS: Zone['kind'][] = ['inverted', 'macro_fog'];
+const WALL_KINDS: Wall['kind'][] = ['solid', 'crystal', 'door', 'spike'];
+const ZONE_KINDS: Zone['kind'][] = ['inverted', 'macro_fog', 'chasm'];
 /** These end up inside level codes, so they never change with the language; see levelText(). */
 const DEFAULT_NAME = 'Nível sem nome';
 const DEFAULT_SUBTITLE = 'Nível da comunidade';
@@ -176,7 +179,14 @@ function pack(level: LevelDef): Record<string, unknown> {
   add('e', level.sentinels, (i) => [i.x, i.y, i.radius, i.chargeTime]);
   add('k', level.switches, (i) => [i.x, i.y, i.radius, i.lockId, i.minZoomHint]);
   add('a', level.anchors, (i) => [i.x, i.y, i.radius, i.pullRadius]);
-  add('o', level.zones, (i) => [ZONE_KINDS.indexOf(i.kind), i.x, i.y, i.w, i.h, i.fogMaxZoom]);
+  add('o', level.zones, (i) => [
+    ZONE_KINDS.indexOf(i.kind),
+    i.x,
+    i.y,
+    i.w,
+    i.h,
+    i.kind === 'chasm' ? (i.chasmMaxZoom ?? DEFAULT_CHASM_MAX_ZOOM) : i.fogMaxZoom,
+  ]);
   add('h', level.hints, (i) => [i.x, i.y, i.text, i.size, i.minZoom, i.maxZoom]);
   return data;
 }
@@ -242,6 +252,9 @@ function unpackZone(e: unknown[], n: number): Zone | null {
   const zone: Zone = { id: `zona-${n}`, x, y, w, h, kind };
   const fog = kind === 'macro_fog' ? zoom(e[5]) : null;
   if (fog !== null) zone.fogMaxZoom = fog;
+  if (kind === 'chasm') {
+    zone.chasmMaxZoom = within(e[5], LIMITS.chasmMin, LIMITS.chasmMax) ?? DEFAULT_CHASM_MAX_ZOOM;
+  }
   return zone;
 }
 
