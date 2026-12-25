@@ -7,6 +7,7 @@
   - Responses are rebuilt field by field. Names come from strangers: show them as text only.
 */
 import { cleanText } from '../editor/codec';
+import { t } from '../i18n';
 
 export type SortMode = 'popular' | 'newest' | 'hardest' | 'easiest';
 
@@ -63,6 +64,7 @@ const MAX_CODE_LENGTH = 32_000;
 const TIMEOUT_MS = 12_000;
 const TOKEN_KEY = 'parallax.playerToken';
 const NAME_KEY = 'parallax.playerName';
+/** Stored by the server, so it is the same in every language; see playerLabel(). */
 const ANONYMOUS = 'Anónimo';
 
 // ---------------------------------------------------------------- Identity
@@ -104,6 +106,9 @@ export function setPlayerName(name: string): void {
   writeStored(NAME_KEY, cleanText(name, PLAYER_NAME_LENGTH));
 }
 
+/** A player's name as shown. */
+export const playerLabel = (name: string): string => (name === ANONYMOUS ? t('anonymous') : name);
+
 // ---------------------------------------------------------------- Requests
 
 type Json = Record<string, unknown>;
@@ -111,12 +116,12 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function messageFor(status: number): string {
-  if (status === 403) return 'Este nível foi publicado noutro dispositivo.';
-  if (status === 404) return 'Este nível já não existe.';
-  if (status === 413) return 'O nível é demasiado grande para publicar.';
-  if (status === 429) return 'Demasiados pedidos. Espera um momento.';
-  if (status >= 500) return 'O servidor falhou. Tenta outra vez.';
-  return 'O servidor recusou o pedido.';
+  if (status === 403) return t('errorNotOwner');
+  if (status === 404) return t('errorNotFound');
+  if (status === 413) return t('errorTooLarge');
+  if (status === 429) return t('errorTooMany');
+  if (status >= 500) return t('errorServer');
+  return t('errorRefused');
 }
 
 async function request(method: 'GET' | 'POST' | 'DELETE', path: string, body?: Json): Promise<Json> {
@@ -139,12 +144,12 @@ async function request(method: 'GET' | 'POST' | 'DELETE', path: string, body?: J
     } catch {
       data = null;
     }
-    if (!isObject(data)) throw new ApiError('O servidor deu uma resposta inválida.', response.status);
+    if (!isObject(data)) throw new ApiError(t('errorInvalid'), response.status);
     return data;
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    if (controller.signal.aborted) throw new ApiError('O servidor demorou demasiado a responder.', 0);
-    throw new ApiError(navigator.onLine ? 'Não foi possível ligar ao servidor.' : 'Sem ligação à internet.', 0);
+    if (controller.signal.aborted) throw new ApiError(t('errorTimeout'), 0);
+    throw new ApiError(navigator.onLine ? t('errorConnection') : t('errorOffline'), 0);
   } finally {
     window.clearTimeout(timer);
   }
@@ -162,9 +167,9 @@ function parseSummary(raw: unknown): CommunityLevelSummary | null {
   return {
     id: raw.id,
     code: raw.code,
-    name: cleanText(raw.name, 48) || 'Nível sem nome',
+    name: cleanText(raw.name, 48) || t('untitledLevel'),
     author: cleanText(raw.author, PLAYER_NAME_LENGTH) || ANONYMOUS,
-    tags: Array.isArray(raw.tags) ? raw.tags.filter((t): t is string => typeof t === 'string') : [],
+    tags: Array.isArray(raw.tags) ? raw.tags.filter((tag): tag is string => typeof tag === 'string') : [],
     plays,
     clears,
     clearRate: plays > 0 ? Math.min(1, clears / plays) : 0,
@@ -180,7 +185,7 @@ function parseSummary(raw: unknown): CommunityLevelSummary | null {
 
 function requireSummary(raw: unknown): CommunityLevelSummary {
   const level = parseSummary(raw);
-  if (!level) throw new ApiError('O servidor deu uma resposta inválida.', 200);
+  if (!level) throw new ApiError(t('errorInvalid'), 200);
   return level;
 }
 
@@ -221,7 +226,7 @@ export async function fetchCommunityLevels(opts: {
   if (opts.limit !== undefined) params.set('limit', String(opts.limit));
   if (opts.offset) params.set('offset', String(opts.offset));
   const data = await request('GET', `/levels?${params}`);
-  if (!Array.isArray(data.levels)) throw new ApiError('O servidor deu uma resposta inválida.', 200);
+  if (!Array.isArray(data.levels)) throw new ApiError(t('errorInvalid'), 200);
   return { levels: data.levels.map(parseSummary).filter(present), total: count(data.total) };
 }
 

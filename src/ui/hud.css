@@ -139,6 +139,36 @@
   display: none;
 }
 
+/* PT / EN, first in the tuning drawer */
+.lang-toggle {
+  display: flex;
+}
+
+.btn.btn-lang {
+  min-width: 48px;
+  padding: 0 12px;
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.btn-lang + .btn-lang {
+  margin-left: -1px;
+}
+
+.btn.btn-lang:hover {
+  color: var(--text);
+}
+
+.btn.btn-lang[aria-pressed='true'] {
+  /* Above its neighbour, so the whole border shows. */
+  position: relative;
+  z-index: 1;
+  border-color: var(--accent);
+  background: var(--raise);
+  color: var(--text);
+}
+
 .drawer-reset {
   width: 100%;
   margin-top: 20px;

@@ -18,6 +18,7 @@ import type {
   Wall,
   Zone,
 } from '../types';
+import { formatActions } from '../i18n';
 import { SANDBOX_CHAPTER } from '../levels/chapters';
 import { Surface, TAU, clamp, lerp, smoothstep } from './surface';
 
@@ -1309,7 +1310,7 @@ export class Renderer {
       outline: COLOR.bg,
     });
     if (focused && done && record) {
-      s.text(`${record.bestTime.toFixed(2)} s   ${record.bestActions} ações`, x, labelY + 20, 13, {
+      s.text(`${record.bestTime.toFixed(2)} s   ${formatActions(record.bestActions)}`, x, labelY + 20, 13, {
         color: COLOR.dim,
         alpha: detail,
         mono: true,

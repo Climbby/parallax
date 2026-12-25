@@ -10,6 +10,7 @@ import {
   type Viewport,
 } from '../engine/camera';
 import { createSimState, DEFAULT_SHATTER_SPEED } from '../engine/simulation';
+import { langTag, relabel, setLabel, t, type StringKey } from '../i18n';
 import { Renderer } from '../render/renderer';
 import type { AnchorPin, CameraState, HintText, LevelDef, SimState, Vec2, Zone } from '../types';
 import { buildShareUrl, cleanText, createBlankCustomLevel, LIMITS, normalizeLevel } from './codec';
@@ -17,7 +18,7 @@ import { buildShareUrl, cleanText, createBlankCustomLevel, LIMITS, normalizeLeve
 export interface EditorCallbacks {
   onTestLevel: (level: LevelDef) => void;
   onExit: () => void;
-  /** Runs before the editor's own "Novo" replaces the draft. */
+  /** Runs before the editor's own "New" replaces the draft. */
   onNewLevel?: () => void;
 }
 
@@ -83,7 +84,7 @@ type Gesture =
 
 interface ToolSpec {
   id: EditorTool;
-  label: string;
+  label: StringKey;
   /** Shown in the tooltip. */
   key: string;
   code: string;
@@ -125,18 +126,18 @@ const COLOR = {
 } as const;
 
 const TOOLS: ToolSpec[] = [
-  { id: 'select', label: 'Selecionar', key: 'V', code: 'KeyV', color: COLOR.text, icon: 'M4 3l13 6-5.5 2.3L9 17z' },
-  { id: 'solid', label: 'Parede', key: '1', code: 'Digit1', color: '#94A3B8', icon: 'M3 5.5h14v9H3zM6 10.5v-2h2M14 9.5v2h-2' },
-  { id: 'crystal', label: 'Cristal', key: '2', code: 'Digit2', color: '#22D3EE', icon: 'M3 5.5h14v9H3zM3 14.5l4.5-9 4.5 9 5-9' },
-  { id: 'door', label: 'Porta', key: '3', code: 'Digit3', color: '#F9734E', icon: 'M3 5.5h14v9H3zM6.5 5.5v9M10 5.5v9M13.5 5.5v9' },
-  { id: 'switch', label: 'Fechadura', key: '4', code: 'Digit4', color: '#FBBF24', icon: 'M10 2.5l7.5 7.5-7.5 7.5L2.5 10zM10 7l3 3-3 3-3-3z' },
-  { id: 'slingshot', label: 'Fisga', key: '5', code: 'Digit5', color: '#F59E0B', icon: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M8.5 7l3 3-3 3' },
-  { id: 'sentinel', label: 'Olho', key: '6', code: 'Digit6', color: '#F43F5E', icon: 'M2 10q8-10 16 0-8 10-16 0zM10 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4' },
-  { id: 'anchor', label: 'Âncora', key: '7', code: 'Digit7', color: '#38BDF8', icon: 'M10 6a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 2v6M10 12v6M2 10h6M12 10h6' },
-  { id: 'inverted', label: 'Invertida', key: '8', code: 'Digit8', color: '#A855F7', icon: 'M3 7.5h13l-3.5-4M17 12.5H4l3.5 4' },
-  { id: 'macro_fog', label: 'Névoa', key: '9', code: 'Digit9', color: '#8391A7', icon: 'M3 5.5h14M3 10h3M8.5 10h8.5M3 14.5h9M14.5 14.5H17' },
-  { id: 'start', label: 'Início', key: '0', code: 'Digit0', color: COLOR.text, icon: 'M10 5.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9M10 1v3M10 16v3M1 10h3M16 10h3M10 9v2' },
-  { id: 'portal', label: 'Portal', key: 'P', code: 'KeyP', color: '#34D399', icon: 'M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7' },
+  { id: 'select', label: 'select', key: 'V', code: 'KeyV', color: COLOR.text, icon: 'M4 3l13 6-5.5 2.3L9 17z' },
+  { id: 'solid', label: 'wall', key: '1', code: 'Digit1', color: '#94A3B8', icon: 'M3 5.5h14v9H3zM6 10.5v-2h2M14 9.5v2h-2' },
+  { id: 'crystal', label: 'crystal', key: '2', code: 'Digit2', color: '#22D3EE', icon: 'M3 5.5h14v9H3zM3 14.5l4.5-9 4.5 9 5-9' },
+  { id: 'door', label: 'door', key: '3', code: 'Digit3', color: '#F9734E', icon: 'M3 5.5h14v9H3zM6.5 5.5v9M10 5.5v9M13.5 5.5v9' },
+  { id: 'switch', label: 'lock', key: '4', code: 'Digit4', color: '#FBBF24', icon: 'M10 2.5l7.5 7.5-7.5 7.5L2.5 10zM10 7l3 3-3 3-3-3z' },
+  { id: 'slingshot', label: 'slingshot', key: '5', code: 'Digit5', color: '#F59E0B', icon: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M8.5 7l3 3-3 3' },
+  { id: 'sentinel', label: 'eye', key: '6', code: 'Digit6', color: '#F43F5E', icon: 'M2 10q8-10 16 0-8 10-16 0zM10 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4' },
+  { id: 'anchor', label: 'anchor', key: '7', code: 'Digit7', color: '#38BDF8', icon: 'M10 6a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 2v6M10 12v6M2 10h6M12 10h6' },
+  { id: 'inverted', label: 'inverted', key: '8', code: 'Digit8', color: '#A855F7', icon: 'M3 7.5h13l-3.5-4M17 12.5H4l3.5 4' },
+  { id: 'macro_fog', label: 'fog', key: '9', code: 'Digit9', color: '#8391A7', icon: 'M3 5.5h14M3 10h3M8.5 10h8.5M3 14.5h9M14.5 14.5H17' },
+  { id: 'start', label: 'start', key: '0', code: 'Digit0', color: COLOR.text, icon: 'M10 5.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9M10 1v3M10 16v3M1 10h3M16 10h3M10 9v2' },
+  { id: 'portal', label: 'portal', key: 'P', code: 'KeyP', color: '#34D399', icon: 'M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7' },
 ];
 
 const ICON = {
@@ -254,9 +255,10 @@ function button(className: string, label: string, onClick: () => void, title = '
   return node;
 }
 
-function tile(path: string, label: string, key: string, onClick: () => void): HTMLButtonElement {
-  const node = button('ped-tile', '', onClick, `${label} (${key})`);
-  node.setAttribute('aria-label', label);
+function tile(path: string, label: StringKey, key: string, onClick: () => void): HTMLButtonElement {
+  const node = button('ped-tile', '', onClick);
+  node.dataset.shortcut = key;
+  setLabel(node, label, 'title', 'aria-label');
   node.append(icon(path));
   return node;
 }
@@ -287,7 +289,7 @@ async function copyText(text: string): Promise<boolean> {
  * Builds a level on the game's own canvas.
  *
  * The host owns the frame loop: while isOpen(), call render() instead of the game's frame.
- * "Testar" and "Sair" only fire their callback; the host calls close(), and open() without
+ * "Test" and "Exit" only fire their callback; the host calls close(), and open() without
  * arguments then resumes the same draft, view and undo history.
  *
  * A transparent stage covers the canvas and takes the pointer, so the game's own input
@@ -345,9 +347,9 @@ export class LevelEditor {
     private readonly callbacks: EditorCallbacks,
   ) {
     this.renderer = new Renderer(canvas);
-    this.snapButton = tile(ICON.grid, 'Prender à grelha', 'G', () => this.toggleSnap());
-    this.undoButton = tile(ICON.undo, 'Anular', 'Ctrl+Z', () => this.undo(-1));
-    this.redoButton = tile(ICON.redo, 'Refazer', 'Ctrl+Y', () => this.undo(1));
+    this.snapButton = tile(ICON.grid, 'snap', 'G', () => this.toggleSnap());
+    this.undoButton = tile(ICON.undo, 'undo', 'Ctrl+Z', () => this.undo(-1));
+    this.redoButton = tile(ICON.redo, 'redo', 'Ctrl+Y', () => this.undo(1));
     this.redoButton.classList.add('ped-wide-only');
     this.buildDom();
     this.bindStage();
@@ -407,6 +409,19 @@ export class LevelEditor {
     return this.cloneLevel();
   }
 
+  /** Call after setLang(), open or closed. */
+  refreshLanguage(): void {
+    this.root.lang = langTag();
+    relabel(this.root);
+    this.hideToast();
+    // Never opened yet: the blank draft still has its default name.
+    if (!this.hasView) {
+      this.level = toDraft(createBlankCustomLevel());
+      this.resetHistory();
+    }
+    this.syncPanels();
+  }
+
   destroy(): void {
     this.close();
     this.root.remove();
@@ -434,7 +449,7 @@ export class LevelEditor {
   private buildDom(): void {
     const { root, nameInput } = this;
     root.hidden = true;
-    root.lang = 'pt-PT';
+    root.lang = langTag();
     root.addEventListener('contextmenu', (e) => e.preventDefault());
     // After a mouse click, give the keyboard back to the canvas: Space must pan, not click again.
     root.addEventListener('click', (e) => {
@@ -444,8 +459,7 @@ export class LevelEditor {
 
     nameInput.type = 'text';
     nameInput.maxLength = LIMITS.nameLength;
-    nameInput.placeholder = 'Nome do nível';
-    nameInput.setAttribute('aria-label', 'Nome do nível');
+    setLabel(nameInput, 'levelName', 'placeholder', 'aria-label');
     nameInput.spellcheck = false;
     nameInput.autocomplete = 'off';
     nameInput.addEventListener('input', () => (this.level.name = nameInput.value));
@@ -458,24 +472,29 @@ export class LevelEditor {
       'div',
       'ped-actions',
       '',
-      button('btn ped-btn', 'Novo', () => this.newLevel()),
-      button('btn ped-btn', 'Partilhar Link', () => void this.share()),
-      button('btn btn-primary ped-btn', 'Testar', () => this.callbacks.onTestLevel(this.cloneLevel())),
-      button('btn ped-btn', 'Sair', () => this.callbacks.onExit()),
+      setLabel(button('btn ped-btn', '', () => this.newLevel()), 'newLevel'),
+      setLabel(button('btn ped-btn', '', () => void this.share()), 'shareLink'),
+      setLabel(
+        button('btn btn-primary ped-btn', '', () => this.callbacks.onTestLevel(this.cloneLevel())),
+        'test',
+      ),
+      setLabel(button('btn ped-btn', '', () => this.callbacks.onExit()), 'exit'),
     );
     this.top.append(el('div', 'ped-bar', '', nameInput, actions), this.inspector);
 
     this.toolbar.setAttribute('role', 'toolbar');
-    this.toolbar.setAttribute('aria-label', 'Ferramentas');
+    setLabel(this.toolbar, 'tools', 'aria-label');
     for (const spec of TOOLS) {
-      const node = button('ped-tool', '', () => this.setTool(spec.id), `${spec.label} (${spec.key})`);
+      const node = button('ped-tool', '', () => this.setTool(spec.id));
+      node.dataset.shortcut = spec.key;
+      setLabel(node, spec.label, 'title');
       node.style.setProperty('--tool', spec.color);
-      node.append(icon(spec.icon), el('span', '', spec.label));
+      node.append(icon(spec.icon), setLabel(el('span', ''), spec.label));
       this.toolButtons.set(spec.id, node);
       this.toolbar.append(node);
     }
 
-    const fit = tile(ICON.fit, 'Ver o nível inteiro', 'F', () => this.fitView());
+    const fit = tile(ICON.fit, 'fit', 'F', () => this.fitView());
     fit.append(this.zoomLabel);
     const view = el('div', 'ped-view', '', this.snapButton, fit, this.undoButton, this.redoButton);
 
@@ -503,7 +522,7 @@ export class LevelEditor {
     const field = el('input', 'ped-link');
     field.readOnly = true;
     field.value = link;
-    field.setAttribute('aria-label', 'Link do nível');
+    field.setAttribute('aria-label', t('levelLink'));
     field.addEventListener('blur', () => this.hideToast());
     this.toast.append(field);
     field.focus();
@@ -526,7 +545,7 @@ export class LevelEditor {
       step: 0.1,
     });
     const radiusField = (item: { radius: number }): NumberField => ({
-      label: 'Raio',
+      label: t('radius'),
       get: () => item.radius,
       set: (v) => (item.radius = v),
       min: LIMITS.size,
@@ -534,7 +553,7 @@ export class LevelEditor {
       step: 1,
     });
     const lockField = (item: { lockId?: string }): TextField => ({
-      label: 'Código',
+      label: t('lockCode'),
       text: true,
       maxLength: LIMITS.lockLength,
       get: () => item.lockId ?? '',
@@ -543,11 +562,11 @@ export class LevelEditor {
 
     if (!entity) {
       return {
-        title: 'Nível',
+        title: t('level'),
         removable: false,
         fields: [
-          zoomField('Zoom mín.', () => level.minZoom, (v) => (level.minZoom = v)),
-          zoomField('Zoom máx.', () => level.maxZoom, (v) => (level.maxZoom = v)),
+          zoomField(t('minZoom'), () => level.minZoom, (v) => (level.minZoom = v)),
+          zoomField(t('maxZoom'), () => level.maxZoom, (v) => (level.maxZoom = v)),
         ],
       };
     }
@@ -555,14 +574,14 @@ export class LevelEditor {
     switch (entity.kind) {
       case 'wall': {
         const { item } = entity;
-        if (item.kind === 'solid') return { title: 'Parede', removable: true, fields: [] };
-        if (item.kind === 'door') return { title: 'Porta', removable: true, fields: [lockField(item)] };
+        if (item.kind === 'solid') return { title: t('wall'), removable: true, fields: [] };
+        if (item.kind === 'door') return { title: t('door'), removable: true, fields: [lockField(item)] };
         return {
-          title: 'Cristal',
+          title: t('crystal'),
           removable: true,
           fields: [
             {
-              label: 'Velocidade para partir',
+              label: t('shatterSpeed'),
               get: () => item.shatterSpeed ?? DEFAULT_SHATTER_SPEED,
               set: (v: number) => (item.shatterSpeed = v),
               min: LIMITS.shatterMin,
@@ -574,23 +593,23 @@ export class LevelEditor {
       }
       case 'zone': {
         const { item } = entity;
-        if (item.kind === 'inverted') return { title: 'Zona invertida', removable: true, fields: [] };
+        if (item.kind === 'inverted') return { title: t('invertedZone'), removable: true, fields: [] };
         return {
-          title: 'Névoa',
+          title: t('fog'),
           removable: true,
-          fields: [zoomField('Até ao zoom', () => item.fogMaxZoom ?? LIMITS.zoomMax, (v) => (item.fogMaxZoom = v))],
+          fields: [zoomField(t('fogUntil'), () => item.fogMaxZoom ?? LIMITS.zoomMax, (v) => (item.fogMaxZoom = v))],
         };
       }
       case 'switch':
-        return { title: 'Fechadura', removable: true, fields: [lockField(entity.item), radiusField(entity.item)] };
+        return { title: t('lock'), removable: true, fields: [lockField(entity.item), radiusField(entity.item)] };
       case 'slingshot': {
         const { item } = entity;
         return {
-          title: 'Fisga',
+          title: t('slingshot'),
           removable: true,
           fields: [
             {
-              label: 'Impulso',
+              label: t('boost'),
               get: () => item.boostMultiplier,
               set: (v: number) => (item.boostMultiplier = v),
               min: LIMITS.boostMin,
@@ -604,11 +623,11 @@ export class LevelEditor {
       case 'sentinel': {
         const { item } = entity;
         return {
-          title: 'Olho',
+          title: t('eye'),
           removable: true,
           fields: [
             {
-              label: 'Segundos até disparar',
+              label: t('chargeTime'),
               get: () => item.chargeTime,
               set: (v: number) => (item.chargeTime = v),
               min: LIMITS.chargeMin,
@@ -622,11 +641,11 @@ export class LevelEditor {
       case 'anchor': {
         const { item } = entity;
         return {
-          title: 'Âncora',
+          title: t('anchor'),
           removable: true,
           fields: [
             {
-              label: 'Alcance',
+              label: t('range'),
               get: () => item.pullRadius,
               set: (v: number) => (item.pullRadius = v),
               min: LIMITS.size,
@@ -640,11 +659,11 @@ export class LevelEditor {
       case 'hint': {
         const { item } = entity;
         return {
-          title: 'Texto',
+          title: t('text'),
           removable: true,
           fields: [
             {
-              label: 'Mensagem',
+              label: t('message'),
               text: true,
               maxLength: LIMITS.textLength,
               get: () => item.text,
@@ -656,10 +675,10 @@ export class LevelEditor {
       case 'start': {
         const { item } = entity;
         return {
-          title: 'Início',
+          title: t('start'),
           removable: false,
-          fields: [zoomField('Zoom', () => item.zoom, (v) => (item.zoom = v))],
-          action: { label: 'Usar zoom atual', run: () => (item.zoom = limitZoom(nice(this.camera.targetZoom))) },
+          fields: [zoomField(t('zoom'), () => item.zoom, (v) => (item.zoom = v))],
+          action: { label: t('useCurrentZoom'), run: () => (item.zoom = limitZoom(nice(this.camera.targetZoom))) },
         };
       }
       case 'portal': {
@@ -674,15 +693,15 @@ export class LevelEditor {
           if (item.targetZoomMin >= v) item.targetZoomMin = limitZoom(tidy(v / 2));
         };
         return {
-          title: 'Portal',
+          title: t('portal'),
           removable: false,
           fields: [
-            zoomField('Zoom mín.', () => item.targetZoomMin, setMin),
-            zoomField('Zoom máx.', () => item.targetZoomMax, setMax),
+            zoomField(t('minZoom'), () => item.targetZoomMin, setMin),
+            zoomField(t('maxZoom'), () => item.targetZoomMax, setMax),
             radiusField(item),
           ],
           action: {
-            label: 'Usar zoom atual',
+            label: t('useCurrentZoom'),
             run: () => {
               const zoom = this.camera.targetZoom;
               item.targetZoomMin = limitZoom(nice(zoom / 1.4));
@@ -743,7 +762,7 @@ export class LevelEditor {
       nodes.push(button('ped-pill ped-pill-button', action.label, run));
     }
     if (spec.removable) {
-      nodes.push(button('ped-pill ped-pill-button ped-danger', 'Apagar', () => this.removeSelected(), 'Apagar (Del)'));
+      nodes.push(button('ped-pill ped-pill-button ped-danger', t('delete'), () => this.removeSelected(), `${t('delete')} (Del)`));
     }
     this.inspector.replaceChildren(...nodes);
     this.inspector.scrollLeft = 0;
@@ -795,15 +814,15 @@ export class LevelEditor {
     const url = buildShareUrl(this.cloneLevel());
     const copied = await copyText(url);
     if (!this.isOpen()) return;
-    if (copied) this.showToast('Link copiado!');
-    else this.showToast('Copia este link:', url);
+    if (copied) this.showToast(t('linkCopied'));
+    else this.showToast(t('copyThisLink'), url);
   }
 
   private add(entity: Entity): void {
     const list = listOf(this.level, entity);
     this.sim = null;
     if (!list || list.length >= LIMITS.entities) {
-      this.showToast('O nível está cheio.');
+      this.showToast(t('levelFull'));
       return;
     }
     list.push(entity.item);
@@ -1254,7 +1273,7 @@ export class LevelEditor {
     if (!gesture || gesture.type === 'pan' || gesture.type === 'pinch') return;
     if (gesture.type === 'draw') {
       if (gesture.moved) this.add(gesture.entity);
-      else this.showToast('Arrasta para desenhar.');
+      else this.showToast(t('dragToDraw'));
     } else if (gesture.type === 'place') {
       if (gesture.from) this.changed();
       else this.add(gesture.entity);
@@ -1466,7 +1485,7 @@ export class LevelEditor {
     this.drawStart();
     for (const zone of this.level.zones) {
       if (zone.kind !== 'macro_fog' || zone.w * s.zoom < 90 || zone.h * s.zoom < 40) continue;
-      s.text('NÉVOA', s.sx(zone.x) + 12, s.sy(zone.y) + 16, 11, { color: COLOR.dim, weight: 600, align: 'left' });
+      s.text(t('fog').toUpperCase(), s.sx(zone.x) + 12, s.sy(zone.y) + 16, 11, { color: COLOR.dim, weight: 600, align: 'left' });
     }
 
     if (hovered && !gesture && hovered.item !== selected?.item) this.outline(hovered, 0.55, 1);
@@ -1508,7 +1527,7 @@ export class LevelEditor {
       s.addLine(x + dx * (r + 5), y + dy * (r + 5), x + dx * (r + 10), y + dy * (r + 10));
     }
     s.stroke(COLOR.dim, 1, 1.5);
-    s.text('INÍCIO', x, y + r + 21, 11, { color: COLOR.text, weight: 600, outline: COLOR.bg });
+    s.text(t('start').toUpperCase(), x, y + r + 21, 11, { color: COLOR.text, weight: 600, outline: COLOR.bg });
   }
 
   private outline(entity: Entity, alpha: number, width: number): void {

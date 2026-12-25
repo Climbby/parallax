@@ -5,6 +5,7 @@
   small and means a damaged entry can never reach the game.
 */
 import { decodeLevelFromHash, encodeLevelToHash, LIMITS, normalizeLevel } from '../editor/codec';
+import { t } from '../i18n';
 import type { LevelDef } from '../types';
 
 export interface SavedLocalLevel {
@@ -24,7 +25,6 @@ export interface SavedLocalLevel {
 }
 
 const KEY = 'parallax.myLevels.v1';
-const COPY_SUFFIX = ' (cópia)';
 
 /** Holds the list when it could not be written, so nothing is lost while the page is open. */
 let unsaved: SavedLocalLevel[] | null = null;
@@ -173,11 +173,12 @@ export function clearMyLevelPublished(localId: string): void {
 export function duplicateMyLevel(localId: string): SavedLocalLevel | null {
   const source = read().find((s) => s.localId === localId);
   if (!source) return null;
+  const suffix = t('copySuffix');
   const base = Array.from(source.level.name)
-    .slice(0, LIMITS.nameLength - COPY_SUFFIX.length)
+    .slice(0, LIMITS.nameLength - suffix.length)
     .join('')
     .trimEnd();
-  return upsertMyLevel({ ...source.level, name: base + COPY_SUFFIX });
+  return upsertMyLevel({ ...source.level, name: base + suffix });
 }
 
 export function deleteMyLevel(localId: string): void {

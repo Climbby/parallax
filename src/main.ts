@@ -16,7 +16,8 @@ import { createCamera, DEFAULT_TUNING, screenToWorld } from './engine/camera';
 import { InputController, type FrameInput } from './engine/input';
 import { createSimState, stepOverworld, stepSim } from './engine/simulation';
 import { loadRecords, loadTuning, saveRecord, saveTuning } from './engine/storage';
-import { CHAPTERS, SANDBOX_CHAPTER } from './levels/chapters';
+import { langTag, setLang, t, type Lang } from './i18n';
+import { getChapters, SANDBOX_CHAPTER } from './levels/chapters';
 import { LEVELS } from './levels/levels';
 import { overworldNodeRadius, Renderer } from './render/renderer';
 import type { AnchorEffect, AppMode, GameEvent, LevelDef, SimState, TuningConfig } from './types';
@@ -59,6 +60,7 @@ const hud = new HudController(
     onOpenCommunity: openCommunity,
     onBackToEditor: () => openEditor(),
     onCopyShareLink: () => void copyShareLink(),
+    onLanguageChange: changeLanguage,
   },
   hudRoot,
 );
@@ -90,6 +92,7 @@ const hub = new CommunityHub(hudRoot, {
   onClose: resumeScreen,
 });
 
+document.documentElement.lang = langTag();
 input.trackpadMode = tuning.trackpadMode;
 hud.syncTuning(tuning);
 let viewport = renderer.resize();
@@ -133,15 +136,14 @@ interface CustomRun {
 
 // ---------------------------------------------------------------- Modes
 
-/** The first level's control hints name mouse buttons; on touch they name fingers. */
-function forDevice(level: LevelDef): LevelDef {
-  if (!isTouchDevice || level.id !== '1-1') return level;
-  const hints = level.hints?.map((hint) => {
-    if (hint.text.startsWith('CLIQUE ESQ')) return { ...hint, text: '1 DEDO · PUXAR (ZOOM IN)' };
-    if (hint.text.startsWith('CLIQUE DIR')) return { ...hint, text: '2 DEDOS · EMPURRAR (ZOOM OUT)' };
-    return hint;
-  });
-  return { ...level, hints };
+/** The first level's hints teach the controls: in the current language, naming fingers on touch. */
+function localizeLevel(level: LevelDef): LevelDef {
+  if (level.id !== '1-1') return level;
+  // In the same order as in levels.ts: pull, push, portal.
+  const texts = isTouchDevice
+    ? [t('introPullTouch'), t('introPushTouch'), t('introPortal')]
+    : [t('introPullMouse'), t('introPushMouse'), t('introPortal')];
+  return { ...level, hints: level.hints?.map((hint, i) => ({ ...hint, text: texts[i] ?? hint.text })) };
 }
 
 /** Shared by campaign and custom levels, so it leaves `activeCustom` alone. */
@@ -169,7 +171,7 @@ function leaveCustom(): void {
 
 function launchLevel(level: LevelDef): void {
   leaveCustom();
-  startLevel(forDevice(level));
+  startLevel(localizeLevel(level));
 }
 
 function launchCustomLevel(
@@ -224,7 +226,7 @@ function nextLevel(): void {
     return;
   }
   const { levelDef } = sim;
-  // By id: the level being played may be a copy made by forDevice().
+  // By id: the level being played may be a copy made by localizeLevel().
   const next = LEVELS[LEVELS.findIndex((l) => l.id === levelDef.id) + 1];
   if (activeCustom || levelDef.id === FINAL_LEVEL_ID || levelDef.chapter === SANDBOX_CHAPTER || !next) {
     openOverworld(levelDef);
@@ -334,7 +336,7 @@ function finishCommunityRun(run: CustomRun, item: CommunityLevelSummary, time: n
       item.likes = likes;
       show();
     } catch (error) {
-      hud.showNotice(error instanceof Error ? error.message : 'Não foi possível guardar o gosto.');
+      hud.showNotice(error instanceof Error ? error.message : t('errorLike'));
     } finally {
       liking = false;
     }
@@ -358,14 +360,14 @@ async function openCommunityLink(id: string): Promise<void> {
     if (request !== screenId) return;
     const level = decodeLevelFromHash(item.code);
     if (!level) {
-      hud.showNotice('Este nível está danificado e não abre.');
+      hud.showNotice(t('errorBrokenLevel'));
       return;
     }
     playCommunityLevel(item, level);
     // Kept in the address, so a reload opens the same level.
     window.history.replaceState(null, '', `${window.location.pathname}#c=${id}`);
   } catch (error) {
-    if (request === screenId) hud.showNotice(error instanceof Error ? error.message : 'Não foi possível abrir o nível.');
+    if (request === screenId) hud.showNotice(error instanceof Error ? error.message : t('errorOpenLevel'));
   }
 }
 
@@ -376,6 +378,19 @@ function applyTuning(next: TuningConfig): void {
   saveTuning(tuning);
   input.trackpadMode = tuning.trackpadMode;
   hud.syncTuning(tuning);
+}
+
+function changeLanguage(lang: Lang): void {
+  setLang(lang);
+  document.documentElement.lang = langTag();
+  // Swapped in place, so the run goes on.
+  if (mode === 'playing' && !activeCustom && sim.levelDef.id === '1-1') {
+    sim.levelDef = localizeLevel(sim.levelDef);
+    sim.hints = (sim.levelDef.hints ?? []).map((hint) => ({ ...hint }));
+  }
+  hud.refreshLanguage();
+  hub.refreshLanguage();
+  editor.refreshLanguage();
 }
 
 function toggleMute(): void {
@@ -489,7 +504,7 @@ function overworldFrame(frame: FrameInput, dt: number, nowSec: number): void {
   renderer.renderOverworld(
     overworldCamera,
     LEVELS,
-    CHAPTERS,
+    getChapters(),
     records,
     chosen?.id ?? null,
     enteringLevelId,

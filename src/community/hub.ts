@@ -1,11 +1,22 @@
 import './hub.css';
-import { cleanText, decodeLevelFromHash } from '../editor/codec';
+import { cleanText, decodeLevelFromHash, levelText } from '../editor/codec';
+import {
+  formatActions,
+  formatCount,
+  langTag,
+  localDecimal,
+  relabel,
+  setLabel,
+  t,
+  type StringKey,
+} from '../i18n';
 import type { LevelDef } from '../types';
 import {
   ApiError,
   fetchCommunityLevels,
   getPlayerName,
   PLAYER_NAME_LENGTH,
+  playerLabel,
   publishCommunityLevel,
   setPlayerName,
   SITE_URL,
@@ -26,7 +37,7 @@ import {
 
 export interface CommunityHubCallbacks {
   onPlayCommunityLevel: (item: CommunityLevelSummary, level: LevelDef) => void;
-  /** Also runs for "Testar agora": finishing the level should then verify it. */
+  /** Also runs for "Test now": finishing the level should then verify it. */
   onPlayLocalLevel: (saved: SavedLocalLevel) => void;
   onEditLocalLevel: (saved: SavedLocalLevel) => void;
   onNewLevel: () => void;
@@ -44,36 +55,36 @@ const TOAST_MS = 3500;
 /** Long enough to reach the toast's button. */
 const TOAST_ACTION_MS = 8000;
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'browse', label: 'Explorar' },
-  { id: 'mine', label: 'Os Meus Níveis' },
+const TABS: { id: Tab; label: StringKey }[] = [
+  { id: 'browse', label: 'explore' },
+  { id: 'mine', label: 'myLevels' },
 ];
 
-const SORTS: { id: SortMode; label: string }[] = [
-  { id: 'popular', label: 'Populares' },
-  { id: 'newest', label: 'Recentes' },
-  { id: 'hardest', label: 'Mais Difíceis' },
-  { id: 'easiest', label: 'Mais Fáceis' },
+const SORTS: { id: SortMode; label: StringKey }[] = [
+  { id: 'popular', label: 'popular' },
+  { id: 'newest', label: 'newest' },
+  { id: 'hardest', label: 'hardest' },
+  { id: 'easiest', label: 'easiest' },
 ];
 
 /** Same icons and colours as the editor's tools. */
-const TAGS: { id: string; label: string; color: string; icon: string }[] = [
-  { id: 'crystal', label: 'Cristal', color: '#22D3EE', icon: 'M3 5.5h14v9H3zM3 14.5l4.5-9 4.5 9 5-9' },
+const TAGS: { id: string; label: StringKey; color: string; icon: string }[] = [
+  { id: 'crystal', label: 'crystal', color: '#22D3EE', icon: 'M3 5.5h14v9H3zM3 14.5l4.5-9 4.5 9 5-9' },
   {
     id: 'sentinel',
-    label: 'Olho',
+    label: 'eye',
     color: '#F43F5E',
     icon: 'M2 10q8-10 16 0-8 10-16 0zM10 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4',
   },
-  { id: 'matryoshka', label: 'Matrioska', color: '#FBBF24', icon: 'M10 2.5l7.5 7.5-7.5 7.5L2.5 10zM10 7l3 3-3 3-3-3z' },
+  { id: 'matryoshka', label: 'matryoshka', color: '#FBBF24', icon: 'M10 2.5l7.5 7.5-7.5 7.5L2.5 10zM10 7l3 3-3 3-3-3z' },
   {
     id: 'anchor',
-    label: 'Âncora',
+    label: 'anchor',
     color: '#38BDF8',
     icon: 'M10 6a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 2v6M10 12v6M2 10h6M12 10h6',
   },
-  { id: 'inverted', label: 'Invertida', color: '#A855F7', icon: 'M3 7.5h13l-3.5-4M17 12.5H4l3.5 4' },
-  { id: 'fog', label: 'Névoa', color: '#8391A7', icon: 'M3 5.5h14M3 10h3M8.5 10h8.5M3 14.5h9M14.5 14.5H17' },
+  { id: 'inverted', label: 'inverted', color: '#A855F7', icon: 'M3 7.5h13l-3.5-4M17 12.5H4l3.5 4' },
+  { id: 'fog', label: 'fog', color: '#8391A7', icon: 'M3 5.5h14M3 10h3M8.5 10h8.5M3 14.5h9M14.5 14.5H17' },
 ];
 
 const ICON = {
@@ -117,22 +128,20 @@ function button(className: string, label: string, onClick: () => void): HTMLButt
   return node;
 }
 
-function textInput(className: string, label: string, maxLength: number): HTMLInputElement {
+function textInput(className: string, label: StringKey, maxLength: number): HTMLInputElement {
   const node = el('input', className);
   node.type = 'text';
-  node.placeholder = label;
   node.maxLength = maxLength;
   node.spellcheck = false;
   node.autocomplete = 'off';
-  node.setAttribute('aria-label', label);
-  return node;
+  return setLabel(node, label, 'placeholder', 'aria-label');
 }
 
 function tagChips(tags: string[]): HTMLElement {
   const row = el('div', 'hub-tags');
   for (const tag of TAGS) {
     if (!tags.includes(tag.id)) continue;
-    const chip = el('span', 'hub-tag', '', icon(tag.icon), el('span', '', tag.label));
+    const chip = el('span', 'hub-tag', '', icon(tag.icon), el('span', '', t(tag.label)));
     chip.style.setProperty('--tag', tag.color);
     row.append(chip);
   }
@@ -156,19 +165,15 @@ function state(title: string, ...actions: Node[]): HTMLElement {
 
 // ---------------------------------------------------------------- Text
 
-const formatCount = (n: number): string => n.toLocaleString('pt-PT');
-
 function formatTime(seconds: number): string {
   const hundredths = Math.round(seconds * 100);
   const minutes = Math.floor(hundredths / 6000);
-  const rest = ((hundredths % 6000) / 100).toFixed(2).replace('.', ',');
+  const rest = localDecimal(((hundredths % 6000) / 100).toFixed(2));
   return minutes > 0 ? `${minutes}:${rest.padStart(5, '0')}` : `${rest}s`;
 }
 
-const formatActions = (n: number): string => (n === 1 ? '1 ação' : `${formatCount(n)} ações`);
-
 const errorText = (error: unknown): string =>
-  error instanceof ApiError ? error.message : 'Algo correu mal. Tenta outra vez.';
+  error instanceof ApiError ? error.message : t('errorGeneric');
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -213,8 +218,8 @@ export class CommunityHub {
   };
   private readonly browseList = el('div', 'hub-list');
   private readonly mineList = el('div', 'hub-list');
-  private readonly searchInput = textInput('hub-input hub-search', 'Procurar nível ou autor', 64);
-  private readonly nameInput = textInput('hub-input', 'O teu nome', PLAYER_NAME_LENGTH);
+  private readonly searchInput = textInput('hub-input hub-search', 'searchLevels', 64);
+  private readonly nameInput = textInput('hub-input', 'yourName', PLAYER_NAME_LENGTH);
   private readonly sortButtons = new Map<SortMode, HTMLButtonElement>();
   private readonly tagButtons = new Map<string, HTMLButtonElement>();
 
@@ -292,6 +297,15 @@ export class CommunityHub {
     else void this.loadLevels();
   }
 
+  /** Call after setLang(). Works while closed too, so the next open() is already translated. */
+  refreshLanguage(): void {
+    this.root.lang = langTag();
+    relabel(this.root);
+    this.hideToast();
+    if (this.items.length) this.renderBrowse();
+    this.refresh();
+  }
+
   destroy(): void {
     this.close();
     this.root.remove();
@@ -302,12 +316,12 @@ export class CommunityHub {
   private buildDom(): void {
     const { root, scroller, toast } = this;
     root.hidden = true;
-    root.lang = 'pt-PT';
+    root.lang = langTag();
 
     const tabs = el('div', 'hub-tabs');
     tabs.setAttribute('role', 'tablist');
     for (const { id, label } of TABS) {
-      const node = button('hub-tab', label, () => this.selectTab(id));
+      const node = setLabel(button('hub-tab', '', () => this.selectTab(id)), label);
       node.id = `hub-tab-${id}`;
       node.setAttribute('role', 'tab');
       node.setAttribute('aria-controls', `hub-page-${id}`);
@@ -325,8 +339,8 @@ export class CommunityHub {
       this.tabButtons.get(next)?.focus();
     });
     const close = button('hub-close', '', () => this.dismiss());
-    close.setAttribute('aria-label', 'Fechar');
-    close.title = 'Fechar (Esc)';
+    close.dataset.shortcut = 'Esc';
+    setLabel(close, 'close', 'aria-label', 'title');
     close.append(icon(ICON.close));
 
     this.buildBrowse();
@@ -339,7 +353,7 @@ export class CommunityHub {
     const panel = el('section', 'hub-panel', '', el('header', 'hub-head', '', tabs, close), scroller, toast);
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
-    panel.setAttribute('aria-label', 'Comunidade');
+    setLabel(panel, 'community', 'aria-label');
     root.append(panel);
 
     root.addEventListener('click', (e) => {
@@ -415,13 +429,13 @@ export class CommunityHub {
     const copied = await copyText(url);
     if (!this.isOpen()) return;
     if (copied) {
-      this.showToast('Link copiado');
+      this.showToast(t('copied'));
       return;
     }
-    const field = textInput('hub-input hub-toast-link', 'Link', 200);
+    const field = textInput('hub-input hub-toast-link', 'levelLink', 200);
     field.readOnly = true;
     field.value = url;
-    this.showToast('Copia este link:', field);
+    this.showToast(t('copyThisLink'), field);
     field.select();
   }
 
@@ -443,21 +457,22 @@ export class CommunityHub {
 
     const sorts = el('div', 'hub-sorts');
     sorts.setAttribute('role', 'group');
-    sorts.setAttribute('aria-label', 'Ordenar');
+    setLabel(sorts, 'sortBy', 'aria-label');
     for (const { id, label } of SORTS) {
-      const node = button('hub-sort', label, () => {
+      const node = button('hub-sort', '', () => {
         if (this.sort === id) return;
         this.sort = id;
         this.syncFilters();
         void this.loadLevels();
       });
+      setLabel(node, label);
       this.sortButtons.set(id, node);
       sorts.append(node);
     }
 
     const filters = el('div', 'hub-filters');
     filters.setAttribute('role', 'group');
-    filters.setAttribute('aria-label', 'Mecânicas');
+    setLabel(filters, 'mechanics', 'aria-label');
     for (const tag of TAGS) {
       const node = button('hub-filter', '', () => {
         this.tag = this.tag === tag.id ? '' : tag.id;
@@ -465,7 +480,7 @@ export class CommunityHub {
         void this.loadLevels();
       });
       node.style.setProperty('--tag', tag.color);
-      node.append(icon(tag.icon), el('span', '', tag.label));
+      node.append(icon(tag.icon), setLabel(el('span', ''), tag.label));
       this.tagButtons.set(tag.id, node);
       filters.append(node);
     }
@@ -494,7 +509,7 @@ export class CommunityHub {
     const request = ++this.requestId;
     // The old cards stay, dimmed, so the list doesn't jump on every filter.
     this.browseList.setAttribute('aria-busy', 'true');
-    if (!this.items.length) this.browseList.replaceChildren(state('A carregar…'));
+    if (!this.items.length) this.browseList.replaceChildren(state(t('loading')));
     try {
       const { levels, total } = await this.fetchPage(0);
       if (request !== this.requestId) return;
@@ -506,7 +521,7 @@ export class CommunityHub {
       this.items = [];
       this.total = 0;
       this.browseList.replaceChildren(
-        state(errorText(error), button('btn', 'Tentar outra vez', () => void this.loadLevels())),
+        state(errorText(error), button('btn', t('tryAgain'), () => void this.loadLevels())),
       );
     }
     this.browseList.removeAttribute('aria-busy');
@@ -536,14 +551,14 @@ export class CommunityHub {
     if (!this.items.length) {
       this.browseList.replaceChildren(
         this.query || this.tag
-          ? state('Nenhum nível encontrado', button('btn', 'Limpar filtros', () => this.clearFilters()))
-          : state('Ainda não há níveis publicados', button('btn', 'Publicar um meu', () => this.selectTab('mine'))),
+          ? state(t('noResults'), button('btn', t('clearFilters'), () => this.clearFilters()))
+          : state(t('noCommunityLevels'), button('btn', t('publishMine'), () => this.selectTab('mine'))),
       );
       return;
     }
     this.browseList.replaceChildren(el('div', 'hub-grid', '', ...this.items.map((item) => this.browseCard(item))));
     if (this.items.length < this.total) {
-      const more = button('btn hub-more', 'Mostrar mais', () => void this.loadMore(more));
+      const more = button('btn hub-more', t('showMore'), () => void this.loadMore(more));
       this.browseList.append(more);
     }
   }
@@ -558,37 +573,39 @@ export class CommunityHub {
   }
 
   private browseCard(item: CommunityLevelSummary): HTMLElement {
-    const name = el('h3', 'hub-name', item.name);
-    name.title = item.name;
-    const author = el('p', 'hub-author', item.isMine ? `${item.author} · és tu` : item.author);
+    const title = levelText(item.name);
+    const name = el('h3', 'hub-name', title);
+    name.title = title;
+    const author = playerLabel(item.author);
+    const byline = el('p', 'hub-author', item.isMine ? `${author} · ${t('itsYou')}` : author);
 
     const clears =
       item.plays > 0
         ? stat(
-            'Conclusão',
+            t('clearRate'),
             `${Math.round(item.clearRate * 100)}%`,
             `${formatCount(item.clears)}/${formatCount(item.plays)}`,
           )
-        : stat('Conclusão', '–', 'Sem jogadas');
-    const recordNote = [item.wrActions === null ? '' : formatActions(item.wrActions), item.wrHolder ?? ''];
+        : stat(t('clearRate'), '–', t('noPlays'));
+    const recordNote = [item.wrActions === null ? '' : formatActions(item.wrActions), item.wrHolder ? playerLabel(item.wrHolder) : ''];
     const record =
       item.wrTime === null
-        ? stat('Recorde', '–', 'Sem recorde')
-        : stat('Recorde', formatTime(item.wrTime), recordNote.filter(Boolean).join(' · '));
+        ? stat(t('record'), '–', t('noRecord'))
+        : stat(t('record'), formatTime(item.wrTime), recordNote.filter(Boolean).join(' · '));
 
     return el(
       'article',
       'hub-card',
       '',
-      el('div', 'hub-card-head', '', el('div', 'hub-card-title', '', name, author), this.likeButton(item)),
+      el('div', 'hub-card-head', '', el('div', 'hub-card-title', '', name, byline), this.likeButton(item)),
       tagChips(item.tags),
       el('div', 'hub-stats', '', clears, record),
       el(
         'div',
         'hub-actions',
         '',
-        button('btn btn-primary', 'Jogar', () => this.playCommunity(item)),
-        button('btn', 'Link', () => void this.copyLink(item.id)),
+        button('btn btn-primary', t('play'), () => this.playCommunity(item)),
+        button('btn', t('copyLinkShort'), () => void this.copyLink(item.id)),
       ),
     );
   }
@@ -596,7 +613,7 @@ export class CommunityHub {
   private playCommunity(item: CommunityLevelSummary): void {
     const level = decodeLevelFromHash(item.code);
     if (level) this.leave(() => this.callbacks.onPlayCommunityLevel(item, level));
-    else this.showToast('Este nível está danificado e não abre.');
+    else this.showToast(t('errorBrokenLevel'));
   }
 
   private likeButton(item: CommunityLevelSummary): HTMLButtonElement {
@@ -606,7 +623,7 @@ export class CommunityHub {
     const sync = (): void => {
       total.textContent = formatCount(item.likes);
       node.setAttribute('aria-pressed', String(item.likedByMe));
-      node.setAttribute('aria-label', `Gosto, ${item.likes}`);
+      node.setAttribute('aria-label', `${t('like')}, ${item.likes}`);
     };
     const toggle = async (): Promise<void> => {
       if (this.liking.has(item.id)) return;
@@ -645,8 +662,11 @@ export class CommunityHub {
         'div',
         'hub-tools hub-tools-mine',
         '',
-        el('label', 'hub-nickname', '', el('span', 'hub-nickname-label', 'O teu nome'), nameInput),
-        button('btn', '+ Novo Nível', () => this.leave(() => this.callbacks.onNewLevel())),
+        el('label', 'hub-nickname', '', setLabel(el('span', 'hub-nickname-label'), 'yourName'), nameInput),
+        setLabel(
+          button('btn', '', () => this.leave(() => this.callbacks.onNewLevel())),
+          'createLevel',
+        ),
       ),
       this.mineList,
     );
@@ -659,14 +679,14 @@ export class CommunityHub {
     const target = focus ?? (active instanceof HTMLElement ? active.dataset.action : undefined);
     const content: Node[] = [];
     if (!areMyLevelsStored()) {
-      content.push(el('p', 'hub-warning', 'Sem espaço neste dispositivo. As últimas alterações não ficam guardadas.'));
+      content.push(el('p', 'hub-warning', t('storageFull')));
     }
     content.push(
       levels.length
         ? el('div', 'hub-grid', '', ...levels.map((saved) => this.mineCard(saved)))
         : state(
-            'Ainda não criaste nenhum nível',
-            button('btn btn-primary', 'Criar o primeiro', () => this.leave(() => this.callbacks.onNewLevel())),
+            t('noLevelsOfMine'),
+            button('btn btn-primary', t('createFirst'), () => this.leave(() => this.callbacks.onNewLevel())),
           ),
     );
     this.mineList.replaceChildren(...content);
@@ -689,14 +709,15 @@ export class CommunityHub {
       return node;
     };
 
-    const name = el('h3', 'hub-name', saved.level.name);
-    name.title = saved.level.name;
+    const title = levelText(saved.level.name);
+    const name = el('h3', 'hub-name', title);
+    name.title = title;
     const badges = el('div', 'hub-badges');
-    if (publishedId) badges.append(el('span', 'hub-badge is-published', 'Publicado', icon(ICON.globe)));
-    if (!saved.verified) badges.append(el('span', 'hub-badge is-pending', 'Por Verificar — passa em Testar'));
-    else if (!publishedId) badges.append(el('span', 'hub-badge is-verified', 'Verificado', icon(ICON.check)));
+    if (publishedId) badges.append(el('span', 'hub-badge is-published', t('published'), icon(ICON.globe)));
+    if (!saved.verified) badges.append(el('span', 'hub-badge is-pending', t('unverifiedBadge')));
+    else if (!publishedId) badges.append(el('span', 'hub-badge is-verified', t('verified'), icon(ICON.check)));
 
-    const publishLabel = busy ? 'A enviar…' : publishedId ? 'Atualizar' : 'Publicar';
+    const publishLabel = busy ? t('sending') : publishedId ? t('update') : t('publish');
     const card = el(
       'article',
       'hub-card',
@@ -708,8 +729,8 @@ export class CommunityHub {
         'div',
         'hub-actions hub-actions-mine',
         '',
-        action('play', 'btn btn-primary', 'Jogar', () => this.playLocal(saved)),
-        action('edit', 'btn', 'Editar', () => this.leave(() => this.callbacks.onEditLocalLevel(saved))),
+        action('play', 'btn btn-primary', t('play'), () => this.playLocal(saved)),
+        action('edit', 'btn', t('edit'), () => this.leave(() => this.callbacks.onEditLocalLevel(saved))),
         action('publish', 'btn', publishLabel, () => this.publish(saved)),
       ),
     );
@@ -720,8 +741,8 @@ export class CommunityHub {
           'div',
           'hub-prompt',
           '',
-          el('p', '', 'Passa o nível em Testar para verificar antes de publicar'),
-          action('test', 'btn', 'Testar agora', () => this.playLocal(saved)),
+          el('p', '', t('verifyFirst')),
+          action('test', 'btn', t('testNow'), () => this.playLocal(saved)),
         ),
       );
     }
@@ -729,23 +750,23 @@ export class CommunityHub {
     const secondary = el('div', 'hub-actions hub-actions-quiet');
     if (prompt === 'delete') {
       secondary.append(
-        el('span', 'hub-question', publishedId ? 'Apagar também da comunidade?' : 'Apagar este nível?'),
-        action('confirm', 'btn btn-quiet hub-danger', 'Apagar', () => void this.remove(saved)),
-        action('cancel', 'btn btn-quiet', 'Cancelar', () => this.setPrompt(null, `${localId}:delete`)),
+        el('span', 'hub-question', publishedId ? t('deleteEverywhere') : t('deleteLevel')),
+        action('confirm', 'btn btn-quiet hub-danger', t('delete'), () => void this.remove(saved)),
+        action('cancel', 'btn btn-quiet', t('cancel'), () => this.setPrompt(null, `${localId}:delete`)),
       );
     } else {
       if (publishedId) {
-        secondary.append(action('unpublish', 'btn btn-quiet', 'Despublicar', () => void this.unpublish(saved)));
+        secondary.append(action('unpublish', 'btn btn-quiet', t('unpublish'), () => void this.unpublish(saved)));
       }
       secondary.append(
-        action('duplicate', 'btn btn-quiet', 'Duplicar', () => {
+        action('duplicate', 'btn btn-quiet', t('duplicate'), () => {
           duplicateMyLevel(localId);
           this.prompt = null;
           this.renderMine();
           this.scroller.scrollTop = 0;
-          this.showToast('Nível duplicado');
+          this.showToast(t('levelDuplicated'));
         }),
-        action('delete', 'btn btn-quiet', 'Apagar', () =>
+        action('delete', 'btn btn-quiet', t('delete'), () =>
           this.setPrompt({ localId, kind: 'delete' }, `${localId}:cancel`),
         ),
       );
@@ -765,7 +786,7 @@ export class CommunityHub {
     }
     const author = cleanText(this.nameInput.value, PLAYER_NAME_LENGTH);
     if (!author) {
-      this.showToast('Escreve o teu nome para publicar');
+      this.showToast(t('nameToPublish'));
       this.nameInput.focus();
       return;
     }
@@ -781,8 +802,8 @@ export class CommunityHub {
       });
       markMyLevelPublished(saved.localId, id);
       this.showToast(
-        saved.publishedId ? 'Nível atualizado' : 'Nível publicado',
-        button('hub-link', 'Copiar link', () => void this.copyLink(id)),
+        saved.publishedId ? t('levelUpdated') : t('levelPublished'),
+        button('hub-link', t('copyLink'), () => void this.copyLink(id)),
       );
     });
   }
@@ -791,7 +812,7 @@ export class CommunityHub {
     await this.whileBusy(saved.localId, async () => {
       if (saved.publishedId) await this.takeDown(saved.publishedId, [404]);
       clearMyLevelPublished(saved.localId);
-      this.showToast('Nível despublicado');
+      this.showToast(t('levelUnpublished'));
     });
   }
 
@@ -801,7 +822,7 @@ export class CommunityHub {
       // With 403 there already is none, and refusing would keep the local copy forever.
       if (saved.publishedId) await this.takeDown(saved.publishedId, [403, 404]);
       deleteMyLevel(saved.localId);
-      this.showToast('Nível apagado');
+      this.showToast(t('levelDeleted'));
     });
   }
 

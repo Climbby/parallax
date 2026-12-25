@@ -1,5 +1,8 @@
 import './hud.css';
-import { CHAPTERS, SANDBOX_CHAPTER } from '../levels/chapters';
+import { playerLabel } from '../community/api';
+import { levelText } from '../editor/codec';
+import { getLang, langTag, localDecimal, relabel, setLabel, t, type Lang, type StringKey } from '../i18n';
+import { getChapters, SANDBOX_CHAPTER } from '../levels/chapters';
 import type { AppMode, LevelDef, LevelRecord, SimState, TuningConfig } from '../types';
 
 export interface HudCallbacks {
@@ -16,6 +19,8 @@ export interface HudCallbacks {
   onBackToEditor?: () => void;
   /** Report the outcome with HudController.showShareResult(). */
   onCopyShareLink?: () => void;
+  /** The host saves the choice with setLang(), then calls refreshLanguage(). */
+  onLanguageChange?: (lang: Lang) => void;
 }
 
 /** What the victory panel adds for a community level. */
@@ -31,9 +36,10 @@ export interface CommunityVictory {
 }
 
 const NOTICE_MS = 5000;
-const TOUCH_HINT = '1 dedo = Puxar (Zoom In) · 2 dedos = Empurrar (Zoom Out)';
-const MOUSE_HINT = 'Clique Esq / Scroll ↑ = Puxar · Clique Dir / Scroll ↓ = Empurrar';
-const SHARE_LABEL = 'Partilhar Link';
+const LANGUAGES: { lang: Lang; name: string }[] = [
+  { lang: 'pt', name: 'Português' },
+  { lang: 'en', name: 'English' },
+];
 const SHARE_RESULT_MS = 2000;
 const SPEAKER_ICON =
   '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.5v5h3l4 3.5V4L6 7.5z"/>' +
@@ -48,7 +54,7 @@ type ToggleKey = 'showAnchorTether' | 'showGhost' | 'trackpadMode';
 
 interface SliderSpec {
   key: NumberKey;
-  label: string;
+  label: StringKey;
   min: number;
   max: number;
   step: number;
@@ -56,21 +62,21 @@ interface SliderSpec {
 }
 
 const SLIDERS: SliderSpec[] = [
-  { key: 'tapZoomFactor', label: 'Força do clique', min: 1.05, max: 2, step: 0.01, format: (v) => `×${decimal(v, 2)}` },
-  { key: 'holdZoomRate', label: 'Velocidade a segurar', min: 0.4, max: 4, step: 0.05, format: (v) => decimal(v, 2) },
-  { key: 'wheelZoomFactor', label: 'Força do scroll', min: 1.05, max: 1.8, step: 0.01, format: (v) => `×${decimal(v, 2)}` },
+  { key: 'tapZoomFactor', label: 'clickStrength', min: 1.05, max: 2, step: 0.01, format: (v) => `×${decimal(v, 2)}` },
+  { key: 'holdZoomRate', label: 'holdSpeed', min: 0.4, max: 4, step: 0.05, format: (v) => decimal(v, 2) },
+  { key: 'wheelZoomFactor', label: 'scrollStrength', min: 1.05, max: 1.8, step: 0.01, format: (v) => `×${decimal(v, 2)}` },
   // The engine's value is a follow rate: higher is snappier.
-  { key: 'smoothing', label: 'Suavização (menos = mais suave)', min: 4, max: 30, step: 0.5, format: (v) => decimal(v, 1) },
+  { key: 'smoothing', label: 'smoothing', min: 4, max: 30, step: 0.5, format: (v) => decimal(v, 1) },
 ];
 
-const TOGGLES: { key: ToggleKey; label: string }[] = [
-  { key: 'showAnchorTether', label: 'Linha de âncora' },
-  { key: 'showGhost', label: 'Fantasma' },
-  { key: 'trackpadMode', label: 'Modo trackpad' },
+const TOGGLES: { key: ToggleKey; label: StringKey }[] = [
+  { key: 'showAnchorTether', label: 'anchorTether' },
+  { key: 'showGhost', label: 'ghost' },
+  { key: 'trackpadMode', label: 'trackpadMode' },
 ];
 
 function decimal(value: number, digits: number): string {
-  return value.toFixed(digits).replace('.', ',');
+  return localDecimal(value.toFixed(digits));
 }
 
 function formatSeconds(tenths: number): string {
@@ -94,9 +100,16 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function button(className: string, label: string, onClick: (e: MouseEvent) => void, key?: string): HTMLButtonElement {
-  const node = el('button', className, label);
+/** Without a label, the caller fills the button in. */
+function button(
+  className: string,
+  label: StringKey | null,
+  onClick: (e: MouseEvent) => void,
+  key?: string,
+): HTMLButtonElement {
+  const node = el('button', className);
   node.type = 'button';
+  if (label) setLabel(node, label);
   if (key) node.append(el('span', 'kbd', key));
   node.addEventListener('click', onClick);
   return node;
@@ -124,9 +137,9 @@ class Stat {
   private key = NaN;
   private over = false;
 
-  constructor(label: string, className = 'stat') {
+  constructor(label: StringKey, className = 'stat') {
     this.value = new Text(el('div', 'stat-value'));
-    this.root = el('div', className, '', el('div', 'stat-label', label), this.value.node);
+    this.root = el('div', className, '', setLabel(el('div', 'stat-label'), label), this.value.node);
   }
 
   set(key: number, format: (key: number) => string, over = false): void {
@@ -140,7 +153,7 @@ class Stat {
     }
   }
 
-  /** Forces the next set() to format again, for formats that depend on the level. */
+  /** Forces the next set() to format again, for formats that depend on the level or the language. */
   invalidate(): void {
     this.key = NaN;
   }
@@ -160,7 +173,7 @@ interface LevelButton {
 export class HudController {
   private readonly callbacks: HudCallbacks;
   private readonly mount: HTMLElement;
-  private readonly controlHint: string;
+  private readonly controlHint: StringKey;
   private mode: AppMode | null = null;
 
   // Custom levels
@@ -174,14 +187,14 @@ export class HudController {
   private readonly playing = el('div', 'hud');
   private readonly levelName = new Text(el('div', 'hud-name'));
   private readonly levelSubtitle = new Text(el('div', 'hud-subtitle'));
-  private readonly zoomStat = new Stat('Zoom');
-  private readonly portalStat = new Stat('Portal');
-  private readonly timeStat = new Stat('Tempo');
-  private readonly actionStat = new Stat('Ações');
-  private readonly bestStat = new Stat('Melhor', 'stat stat-best');
-  private readonly muteLabel = new Text(el('span', 'btn-text', 'Som ligado'));
-  private readonly muteButton = button('btn btn-quiet btn-mute', '', () => this.callbacks.onToggleMute());
-  private readonly playMapButton = button('btn', 'Mapa', () => this.callbacks.onOpenMap(), 'Esc');
+  private readonly zoomStat = new Stat('zoom');
+  private readonly portalStat = new Stat('portal');
+  private readonly timeStat = new Stat('time');
+  private readonly actionStat = new Stat('actions');
+  private readonly bestStat = new Stat('best', 'stat stat-best');
+  private readonly muteLabel = new Text(el('span', 'btn-text', t('soundOn')));
+  private readonly muteButton = button('btn btn-quiet btn-mute', null, () => this.callbacks.onToggleMute());
+  private readonly playMapButton = button('btn', 'map', () => this.callbacks.onOpenMap(), 'Esc');
   private readonly playHint = el('div', 'hud-hint');
   private shownLevel: LevelDef | null = null;
 
@@ -189,11 +202,11 @@ export class HudController {
   private readonly overworld = el('div', 'hud');
   private readonly mapTitle = new Text(el('div', 'hud-name', 'PARALLAX'));
   private readonly mapSubtitle = new Text(el('div', 'hud-subtitle'));
-  private readonly mapTime = new Stat('Melhor tempo');
-  private readonly mapActions = new Stat('Menos ações');
+  private readonly mapTime = new Stat('bestTime');
+  private readonly mapActions = new Stat('fewestActions');
   private readonly picker = el('div', 'level-picker');
-  private readonly pickerLabel = new Text(el('span', '', 'Níveis'));
-  private readonly pickerToggle = button('btn', '', () => this.setPickerOpen(this.picker.hidden));
+  private readonly pickerLabel = new Text(el('span'));
+  private readonly pickerToggle = button('btn', null, () => this.setPickerOpen(this.picker.hidden));
   /** done * 1000 + total, as last written in the toggle. */
   private pickerCount = -1;
   private pickerLevels: LevelDef[] | null = null;
@@ -204,24 +217,27 @@ export class HudController {
   // Tuning
   private readonly drawer = el('div', 'drawer');
   private readonly drawerBody = el('div', 'drawer-body');
-  private readonly drawerToggle = button('drawer-toggle', 'Afinar', () =>
+  private readonly drawerToggle = button('drawer-toggle', 'tune', () =>
     this.setDrawerOpen(this.drawer.dataset.open !== 'true'),
   );
   private readonly sliders = new Map<NumberKey, { input: HTMLInputElement; output: Text; spec: SliderSpec }>();
   private readonly toggles = new Map<ToggleKey, HTMLInputElement>();
+  private readonly langButtons = new Map<Lang, HTMLButtonElement>();
   private dragging: HTMLInputElement | null = null;
   private tuning: TuningConfig | null = null;
 
   // Victory
   private readonly victory = el('div', 'overlay overlay-victory');
   private victoryShownAt = 0;
+  /** What the victory panel shows, to draw it again in another language. */
+  private victoryArgs: Parameters<HudController['showVictory']> | null = null;
   private community: CommunityVictory | null = null;
   private readonly communityBox = el('div', 'community-victory');
   private readonly communityRecord = el('p', 'community-record');
-  private readonly likeButton = button('btn btn-like', '', (e) => {
+  private readonly likeButton = button('btn btn-like', null, (e) => {
     if (!this.isGuardedClick(e)) this.community?.onToggleLike();
   });
-  private readonly communityButton = button('btn', 'Comunidade', (e) => {
+  private readonly communityButton = button('btn', 'community', (e) => {
     if (this.isGuardedClick(e)) return;
     const back = this.community?.onBackToCommunity;
     this.hideVictory();
@@ -236,15 +252,15 @@ export class HudController {
     const mount = root ?? document.getElementById('hud-root');
     if (!mount) throw new Error('#hud-root not found');
     this.mount = mount;
-    mount.lang = 'pt-PT';
+    mount.lang = langTag();
     const touch = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
-    this.controlHint = touch ? TOUCH_HINT : MOUSE_HINT;
+    this.controlHint = touch ? 'touchHint' : 'desktopHint';
 
     this.buildPlaying();
     this.buildOverworld();
     this.buildDrawer();
     this.victory.setAttribute('role', 'dialog');
-    this.victory.setAttribute('aria-label', 'Nível concluído');
+    setLabel(this.victory, 'levelComplete', 'aria-label');
     this.playing.hidden = true;
     this.overworld.hidden = true;
     this.victory.hidden = true;
@@ -280,6 +296,61 @@ export class HudController {
     if (hadFocus) this.pickerToggle.focus();
   };
 
+  // -------------------------------------------------------------- Language
+
+  /** Call after setLang(): translates everything on screen in place. */
+  refreshLanguage(): void {
+    this.mount.lang = langTag();
+    relabel(this.mount);
+    this.syncLanguageButtons();
+    this.resetShareLabels();
+
+    // Numbers change too: the decimal mark depends on the language.
+    for (const stat of [this.zoomStat, this.portalStat, this.timeStat, this.actionStat, this.bestStat, this.mapTime]) {
+      stat.invalidate();
+    }
+    const { tuning } = this;
+    this.tuning = null;
+    if (tuning) this.syncTuning(tuning);
+
+    // The next frame writes these again.
+    this.shownLevel = null;
+    this.pickerCount = -1;
+    this.pickerLevels = null;
+
+    if (!this.victory.hidden && this.victoryArgs) {
+      const { community, victoryShownAt } = this;
+      this.showVictory(...this.victoryArgs);
+      this.victoryShownAt = victoryShownAt;
+      this.setCommunityVictory(community);
+    }
+  }
+
+  private syncLanguageButtons(): void {
+    for (const [lang, node] of this.langButtons) node.setAttribute('aria-pressed', String(lang === getLang()));
+  }
+
+  private languageField(): HTMLElement {
+    const group = el('div', 'lang-toggle');
+    group.setAttribute('role', 'group');
+    setLabel(group, 'language', 'aria-label');
+    for (const { lang, name } of LANGUAGES) {
+      const node = button('btn btn-lang', null, () => {
+        if (lang !== getLang()) this.callbacks.onLanguageChange?.(lang);
+      });
+      node.textContent = lang.toUpperCase();
+      node.lang = lang;
+      node.title = name;
+      node.setAttribute('aria-label', name);
+      this.langButtons.set(lang, node);
+      group.append(node);
+    }
+    this.syncLanguageButtons();
+    const field = el('div', 'field', '', setLabel(el('span', 'field-label'), 'language'), group);
+    field.hidden = !this.callbacks.onLanguageChange;
+    return field;
+  }
+
   // -------------------------------------------------------------- Modes
 
   setMode(mode: AppMode): void {
@@ -312,11 +383,11 @@ export class HudController {
     this.shareLabels = [];
     const items: HTMLElement[] = [];
     if (next === 'editor') {
-      if (onBackToEditor) items.push(button('btn', 'Voltar ao Editor', () => onBackToEditor()));
+      if (onBackToEditor) items.push(button('btn', 'backToEditor', () => onBackToEditor()));
       if (onCopyShareLink) items.push(this.shareButton('btn', onCopyShareLink));
     } else if (next === 'shared') {
-      if (onOpenEditor) items.push(button('btn', 'Abrir no Editor', () => onOpenEditor()));
-      items.push(button('btn', 'Mapa', () => onOpenMap()));
+      if (onOpenEditor) items.push(button('btn', 'openInEditor', () => onOpenEditor()));
+      items.push(button('btn', 'map', () => onOpenMap()));
     }
     this.customBar.replaceChildren(...items);
     this.customBar.hidden = items.length === 0;
@@ -328,26 +399,26 @@ export class HudController {
   /** Call once the clipboard write settles; the share button says how it went. */
   showShareResult(copied: boolean): void {
     this.resetShareLabels();
-    for (const label of this.shareLabels) label.set(copied ? 'Link copiado' : 'Não copiado');
+    for (const label of this.shareLabels) label.set(t(copied ? 'copied' : 'notCopied'));
     this.shareTimer = window.setTimeout(() => this.resetShareLabels(), SHARE_RESULT_MS);
   }
 
   private resetShareLabels(): void {
     window.clearTimeout(this.shareTimer);
-    for (const label of this.shareLabels) label.set(SHARE_LABEL);
+    for (const label of this.shareLabels) label.set(t('shareLink'));
   }
 
   private shareButton(className: string, onShare: () => void): HTMLButtonElement {
-    const label = new Text(el('span', '', SHARE_LABEL));
+    const label = new Text(el('span', '', t('shareLink')));
     label.node.setAttribute('aria-live', 'polite');
     this.shareLabels.push(label);
-    const node = button(`${className} btn-share`, '', () => onShare());
+    const node = button(`${className} btn-share`, null, () => onShare());
     node.append(label.node);
     return node;
   }
 
   private editorButton(): HTMLButtonElement {
-    const node = button('btn btn-editor', 'Editor', () => this.callbacks.onOpenEditor?.());
+    const node = button('btn btn-editor', 'editor', () => this.callbacks.onOpenEditor?.());
     node.hidden = !this.callbacks.onOpenEditor;
     this.editorButtons.push(node);
     return node;
@@ -355,7 +426,7 @@ export class HudController {
 
   /** Community and Editor share one box, so phones can place them as a single grid item. */
   private navButtons(): HTMLElement {
-    const community = button('btn btn-community', 'Comunidade', (e) => {
+    const community = button('btn btn-community', 'community', (e) => {
       // Blurred first, so closing the hub doesn't hand Space back to this button.
       if (e.detail > 0) community.blur();
       this.callbacks.onOpenCommunity?.();
@@ -378,8 +449,8 @@ export class HudController {
     const level = state.levelDef;
     if (level !== this.shownLevel) {
       this.shownLevel = level;
-      this.levelName.set(this.custom || level.chapter === SANDBOX_CHAPTER ? level.name : `${level.id}  ${level.name}`);
-      this.levelSubtitle.set(level.subtitle);
+      this.levelName.set(this.custom || level.chapter === SANDBOX_CHAPTER ? levelText(level.name) : `${level.id}  ${level.name}`);
+      this.levelSubtitle.set(levelText(level.subtitle));
       this.portalStat.invalidate();
       this.actionStat.invalidate();
     }
@@ -407,7 +478,7 @@ export class HudController {
   private buildPlaying(): void {
     this.muteButton.innerHTML = SPEAKER_ICON;
     this.muteButton.append(this.muteLabel.node, el('span', 'kbd', 'M'));
-    this.playHint.textContent = this.controlHint;
+    setLabel(this.playHint, this.controlHint);
     this.customBar.hidden = true;
     this.bestStat.show(false);
 
@@ -444,7 +515,7 @@ export class HudController {
           'div',
           'hud-actions',
           '',
-          button('btn', 'Recomeçar', () => this.callbacks.onRestart(), 'R'),
+          button('btn', 'restart', () => this.callbacks.onRestart(), 'R'),
           this.playMapButton,
           this.muteButton,
         ),
@@ -479,11 +550,11 @@ export class HudController {
     }
 
     this.mapTitle.set(level ? level.name : 'PARALLAX');
-    this.mapSubtitle.set(level ? level.subtitle : 'Aproxima-te de um nó para jogar');
+    this.mapSubtitle.set(level ? level.subtitle : t('mapHint'));
     const count = done * 1000 + total;
     if (count !== this.pickerCount) {
       this.pickerCount = count;
-      this.pickerLabel.set(`Níveis (${done}/${total})`);
+      this.pickerLabel.set(`${t('levels')} (${done}/${total})`);
     }
 
     const record = level ? records[level.id] : undefined;
@@ -502,7 +573,7 @@ export class HudController {
     this.picker.id = 'level-picker';
     this.picker.hidden = true;
     this.picker.setAttribute('role', 'group');
-    this.picker.setAttribute('aria-label', 'Níveis');
+    setLabel(this.picker, 'levels', 'aria-label');
     this.pickerToggle.append(this.pickerLabel.node);
     this.pickerToggle.setAttribute('aria-controls', this.picker.id);
     this.pickerToggle.setAttribute('aria-expanded', 'false');
@@ -526,7 +597,7 @@ export class HudController {
         'hud-bottom',
         '',
         this.picker,
-        el('div', 'hud-hint', this.controlHint),
+        setLabel(el('div', 'hud-hint'), this.controlHint),
         el('div', 'hud-actions', '', this.pickerToggle),
       ),
     );
@@ -548,16 +619,17 @@ export class HudController {
     this.levelButtons = [];
     const groups: HTMLElement[] = [];
 
-    for (const chapter of CHAPTERS) {
+    for (const chapter of getChapters()) {
       const own = levels.filter((level) => level.chapter === chapter.id);
       if (own.length === 0) continue;
       const row = el('div', 'level-group-row');
       for (const level of own) {
-        const text = chapter.id === SANDBOX_CHAPTER ? 'Livre' : String(level.indexInChapter);
-        const node = button('btn btn-level', text, () => {
+        const text = chapter.id === SANDBOX_CHAPTER ? t('free') : String(level.indexInChapter);
+        const node = button('btn btn-level', null, () => {
           this.setPickerOpen(false);
           this.callbacks.onSelectLevel(level.id);
         });
+        node.textContent = text;
         node.setAttribute('aria-label', levelLabel(level, false));
         node.addEventListener('pointerenter', () => (this.pointedLevel = level));
         node.addEventListener('pointerleave', () => {
@@ -584,6 +656,7 @@ export class HudController {
     isFinalLevel: boolean,
   ): void {
     const { onRestart, onOpenMap, onNextLevel, onOpenEditor, onBackToEditor, onCopyShareLink } = this.callbacks;
+    this.victoryArgs = [level, time, actions, parTime, parActions, isFinalLevel];
     this.setCommunityVictory(null);
     const act = (run: () => void) => (e: MouseEvent) => {
       if (this.isGuardedClick(e)) return;
@@ -596,22 +669,22 @@ export class HudController {
 
     const actionsRow = el('div', 'overlay-actions');
     if (this.custom === 'editor') {
-      if (onBackToEditor) actionsRow.append(button('btn btn-primary', 'Voltar ao Editor', act(onBackToEditor)));
-      actionsRow.append(button('btn', 'Repetir', act(onRestart)));
+      if (onBackToEditor) actionsRow.append(button('btn btn-primary', 'backToEditor', act(onBackToEditor)));
+      actionsRow.append(button('btn', 'retry', act(onRestart)));
       if (onCopyShareLink) {
         // Only the copy in the bar outlives this panel.
         this.shareLabels.length = Math.min(this.shareLabels.length, 1);
         actionsRow.append(this.shareButton('btn btn-quiet', onCopyShareLink));
       }
     } else if (this.custom === 'shared') {
-      actionsRow.append(button('btn btn-primary', 'Repetir', act(onRestart)));
-      if (onOpenEditor) actionsRow.append(button('btn', 'Abrir no Editor', act(onOpenEditor)));
-      actionsRow.append(button('btn btn-quiet', 'Mapa', act(onOpenMap)));
+      actionsRow.append(button('btn btn-primary', 'retry', act(onRestart)));
+      if (onOpenEditor) actionsRow.append(button('btn', 'openInEditor', act(onOpenEditor)));
+      actionsRow.append(button('btn btn-quiet', 'map', act(onOpenMap)));
     } else {
-      if (last) actionsRow.append(button('btn btn-primary', 'Voltar ao mapa', act(onOpenMap)));
-      else actionsRow.append(button('btn btn-primary', 'Próximo', act(onNextLevel), 'Espaço'));
-      actionsRow.append(button('btn', 'Repetir', act(onRestart)));
-      if (!last) actionsRow.append(button('btn btn-quiet', 'Mapa', act(onOpenMap)));
+      if (last) actionsRow.append(button('btn btn-primary', 'backToMap', act(onOpenMap)));
+      else actionsRow.append(button('btn btn-primary', 'nextLevel', act(onNextLevel), t('spaceKey')));
+      actionsRow.append(button('btn', 'retry', act(onRestart)));
+      if (!last) actionsRow.append(button('btn btn-quiet', 'map', act(onOpenMap)));
     }
 
     this.victory.replaceChildren(
@@ -619,14 +692,14 @@ export class HudController {
         'div',
         'overlay-panel',
         '',
-        el('h2', 'overlay-title', finale ? 'Chegaste ao centro' : level.name),
-        el('p', 'overlay-subtitle', finale ? 'Campanha concluída' : 'Nível concluído'),
+        el('h2', 'overlay-title', finale ? t('finaleTitle') : levelText(level.name)),
+        el('p', 'overlay-subtitle', t(finale ? 'campaignComplete' : 'levelComplete')),
         el(
           'div',
           'result-list',
           '',
-          result(sandbox ? 'Tempo' : `Tempo (par ${level.parTime} s)`, formatSeconds(toTenths(time)), !sandbox && parTime),
-          result(sandbox ? 'Ações' : `Ações (par ${level.parActions})`, String(actions), !sandbox && parActions),
+          result(sandbox ? t('time') : `${t('time')} (par ${level.parTime} s)`, formatSeconds(toTenths(time)), !sandbox && parTime),
+          result(sandbox ? t('actions') : `${t('actions')} (par ${level.parActions})`, String(actions), !sandbox && parActions),
         ),
         this.communityBox,
         actionsRow,
@@ -647,14 +720,14 @@ export class HudController {
     this.community = info;
     this.communityBox.hidden = info === null;
     if (!info) return;
-    this.likeButton.textContent = `${info.liked ? '❤️' : '🤍'} ${info.liked ? 'Gostaste' : 'Gosto'} · ${info.likes}`;
+    this.likeButton.textContent = `${info.liked ? '❤️' : '🤍'} ${t(info.liked ? 'liked' : 'like')} · ${info.likes}`;
     this.likeButton.setAttribute('aria-pressed', String(info.liked));
     const time = typeof info.wrTime === 'number' ? `${decimal(info.wrTime, 2)} s` : '';
     this.communityRecord.classList.toggle('is-new', info.isNewWr === true);
     this.communityRecord.textContent = info.isNewWr
-      ? `Novo recorde mundial! ${time}`
+      ? `${t('newWorldRecord')} ${time}`
       : time
-        ? `Recorde mundial: ${time}${info.wrHolder ? ` · ${info.wrHolder}` : ''}`
+        ? `${t('worldRecord')}: ${time}${info.wrHolder ? ` · ${playerLabel(info.wrHolder)}` : ''}`
         : '';
     this.communityRecord.hidden = !this.communityRecord.textContent;
   }
@@ -680,7 +753,7 @@ export class HudController {
       if (!old || old[key] !== next[key]) input.checked = next[key];
     }
     if (!old || old.muted !== next.muted) {
-      this.muteLabel.set(next.muted ? 'Som desligado' : 'Som ligado');
+      this.muteLabel.set(t(next.muted ? 'soundOff' : 'soundOn'));
       this.muteButton.classList.toggle('is-muted', next.muted);
     }
   }
@@ -696,6 +769,7 @@ export class HudController {
     const body = this.drawerBody;
     body.id = 'tuning-drawer';
     body.inert = true;
+    body.append(this.languageField());
 
     for (const spec of SLIDERS) {
       const input = el('input');
@@ -725,7 +799,7 @@ export class HudController {
       this.toggles.set(key, input);
       body.append(el('div', 'field field-check', '', fieldLabel(label, input.id), input));
     }
-    body.append(button('btn drawer-reset', 'Repor padrões', () => this.callbacks.onResetTuning()));
+    body.append(button('btn drawer-reset', 'reset', () => this.callbacks.onResetTuning()));
 
     this.drawerToggle.setAttribute('aria-expanded', 'false');
     this.drawerToggle.setAttribute('aria-controls', body.id);
@@ -745,18 +819,18 @@ function formatZoom(hundredths: number): string {
   return `${hundredths < 1000 ? decimal(hundredths / 100, 2) : decimal(hundredths / 100, 1)}×`;
 }
 
-/** 0.8 as "0,8", 12 as "12". */
+/** 0.8 as "0,8" or "0.8", 12 as "12". */
 function trimmed(value: number): string {
-  return String(value).replace('.', ',');
+  return localDecimal(String(value));
 }
 
 function levelLabel(level: LevelDef, completed: boolean): string {
   const name = level.chapter === SANDBOX_CHAPTER ? level.name : `${level.id} ${level.name}`;
-  return completed ? `${name}, concluído` : name;
+  return completed ? `${name}, ${t('completed')}` : name;
 }
 
-function fieldLabel(text: string, forId: string): HTMLLabelElement {
-  const label = el('label', 'field-label', text);
+function fieldLabel(key: StringKey, forId: string): HTMLLabelElement {
+  const label = setLabel(el('label', 'field-label'), key);
   label.htmlFor = forId;
   return label;
 }

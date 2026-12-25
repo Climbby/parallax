@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { SANDBOX_CHAPTER } from '../levels/chapters';
 import { LEVELS } from '../levels/levels';
 import type { HintText, LevelDef, Wall, Zone } from '../types';
@@ -43,6 +44,7 @@ const VERSION = 1;
 const WEB_URL = 'https://parallax.guessitgame.me/';
 const WALL_KINDS: Wall['kind'][] = ['solid', 'crystal', 'door'];
 const ZONE_KINDS: Zone['kind'][] = ['inverted', 'macro_fog'];
+/** These end up inside level codes, so they never change with the language; see levelText(). */
 const DEFAULT_NAME = 'Nível sem nome';
 const DEFAULT_SUBTITLE = 'Nível da comunidade';
 const DEFAULT_PAR_ACTIONS = 30;
@@ -330,6 +332,13 @@ export function decodeLevelFromHash(hashOrString: string): LevelDef | null {
   }
 }
 
+/** A level's name or subtitle as shown: defaults in the current language, the author's words as they are. */
+export function levelText(text: string): string {
+  if (text === DEFAULT_NAME) return t('untitledLevel');
+  if (text === DEFAULT_SUBTITLE) return t('communityLevel');
+  return text;
+}
+
 /** A clean copy of any level, exactly as someone opening its link would get it. */
 export function normalizeLevel(level: LevelDef): LevelDef {
   return unpack(pack(level)) ?? createBlankCustomLevel();
@@ -342,7 +351,7 @@ export function createBlankCustomLevel(): LevelDef {
   const H = 640;
   const blank = unpack({
     v: VERSION,
-    n: 'Novo nível',
+    n: t('blankLevelName'),
     z: [0.5, 80],
     s: [160, 320, 1],
     p: [1088, 320, 64, 0.8, 1.6],
