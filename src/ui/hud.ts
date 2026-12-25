@@ -3,6 +3,7 @@ import { playerLabel } from '../community/api';
 import { levelText } from '../editor/codec';
 import { getLang, langTag, localDecimal, relabel, setLabel, t, type Lang, type StringKey } from '../i18n';
 import { getChapters, SANDBOX_CHAPTER } from '../levels/chapters';
+import { levelName, levelSubtitle } from '../levels/localize';
 import type { AppMode, LevelDef, LevelRecord, SimState, TuningConfig } from '../types';
 
 export interface HudCallbacks {
@@ -449,8 +450,8 @@ export class HudController {
     const level = state.levelDef;
     if (level !== this.shownLevel) {
       this.shownLevel = level;
-      this.levelName.set(this.custom || level.chapter === SANDBOX_CHAPTER ? levelText(level.name) : `${level.id}  ${level.name}`);
-      this.levelSubtitle.set(levelText(level.subtitle));
+      this.levelName.set(this.custom || level.chapter === SANDBOX_CHAPTER ? levelText(levelName(level)) : `${level.id}  ${levelName(level)}`);
+      this.levelSubtitle.set(levelText(levelSubtitle(level)));
       this.portalStat.invalidate();
       this.actionStat.invalidate();
     }
@@ -549,8 +550,8 @@ export class HudController {
       }
     }
 
-    this.mapTitle.set(level ? level.name : 'PARALLAX');
-    this.mapSubtitle.set(level ? level.subtitle : t('mapHint'));
+    this.mapTitle.set(level ? levelName(level) : 'PARALLAX');
+    this.mapSubtitle.set(level ? levelSubtitle(level) : t('mapHint'));
     const count = done * 1000 + total;
     if (count !== this.pickerCount) {
       this.pickerCount = count;
@@ -692,7 +693,7 @@ export class HudController {
         'div',
         'overlay-panel',
         '',
-        el('h2', 'overlay-title', finale ? t('finaleTitle') : levelText(level.name)),
+        el('h2', 'overlay-title', finale ? t('finaleTitle') : levelText(levelName(level))),
         el('p', 'overlay-subtitle', t(finale ? 'campaignComplete' : 'levelComplete')),
         el(
           'div',
@@ -825,7 +826,7 @@ function trimmed(value: number): string {
 }
 
 function levelLabel(level: LevelDef, completed: boolean): string {
-  const name = level.chapter === SANDBOX_CHAPTER ? level.name : `${level.id} ${level.name}`;
+  const name = level.chapter === SANDBOX_CHAPTER ? levelName(level) : `${level.id} ${levelName(level)}`;
   return completed ? `${name}, ${t('completed')}` : name;
 }
 

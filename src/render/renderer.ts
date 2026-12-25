@@ -20,6 +20,7 @@ import type {
 } from '../types';
 import { formatActions } from '../i18n';
 import { SANDBOX_CHAPTER } from '../levels/chapters';
+import { levelName } from '../levels/localize';
 import { Surface, TAU, clamp, lerp, smoothstep } from './surface';
 
 export interface Viewport {
@@ -1303,7 +1304,7 @@ export class Renderer {
     }
     if (!focused && r < 22) return;
     const sandbox = level.chapter === SANDBOX_CHAPTER;
-    s.text(sandbox ? level.name : `${level.chapter}-${level.indexInChapter}  ${level.name}`, x, labelY, focused ? 15 : 13, {
+    s.text(sandbox ? levelName(level) : `${level.chapter}-${level.indexInChapter}  ${levelName(level)}`, x, labelY, focused ? 15 : 13, {
       color: focused ? COLOR.text : COLOR.dim,
       alpha: detail,
       weight: 600,

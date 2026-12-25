@@ -19,6 +19,7 @@ import { loadRecords, loadTuning, saveRecord, saveTuning } from './engine/storag
 import { langTag, setLang, t, type Lang } from './i18n';
 import { getChapters, SANDBOX_CHAPTER } from './levels/chapters';
 import { LEVELS } from './levels/levels';
+import { localizeLevel } from './levels/localize';
 import { overworldNodeRadius, Renderer } from './render/renderer';
 import type { AnchorEffect, AppMode, GameEvent, LevelDef, SimState, TuningConfig } from './types';
 import { HudController } from './ui/hud';
@@ -136,16 +137,6 @@ interface CustomRun {
 
 // ---------------------------------------------------------------- Modes
 
-/** The first level's hints teach the controls: in the current language, naming fingers on touch. */
-function localizeLevel(level: LevelDef): LevelDef {
-  if (level.id !== '1-1') return level;
-  // In the same order as in levels.ts: pull, push, portal.
-  const texts = isTouchDevice
-    ? [t('introPullTouch'), t('introPushTouch'), t('introPortal')]
-    : [t('introPullMouse'), t('introPushMouse'), t('introPortal')];
-  return { ...level, hints: level.hints?.map((hint, i) => ({ ...hint, text: texts[i] ?? hint.text })) };
-}
-
 /** Shared by campaign and custom levels, so it leaves `activeCustom` alone. */
 function startLevel(level: LevelDef): void {
   screenId++;
@@ -171,7 +162,7 @@ function leaveCustom(): void {
 
 function launchLevel(level: LevelDef): void {
   leaveCustom();
-  startLevel(localizeLevel(level));
+  startLevel(localizeLevel(level, isTouchDevice));
 }
 
 function launchCustomLevel(
@@ -384,8 +375,8 @@ function changeLanguage(lang: Lang): void {
   setLang(lang);
   document.documentElement.lang = langTag();
   // Swapped in place, so the run goes on.
-  if (mode === 'playing' && !activeCustom && sim.levelDef.id === '1-1') {
-    sim.levelDef = localizeLevel(sim.levelDef);
+  if (mode === 'playing' && !activeCustom) {
+    sim.levelDef = localizeLevel(sim.levelDef, isTouchDevice);
     sim.hints = (sim.levelDef.hints ?? []).map((hint) => ({ ...hint }));
   }
   hud.refreshLanguage();

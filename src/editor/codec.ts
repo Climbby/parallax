@@ -42,6 +42,8 @@ export const LIMITS = {
 
 const VERSION = 1;
 const WEB_URL = 'https://parallax.guessitgame.me/';
+/** Where the game's own address makes a good link. */
+const SHARE_HOSTS = ['parallax.guessitgame.me', 'climbby.github.io'];
 const WALL_KINDS: Wall['kind'][] = ['solid', 'crystal', 'door'];
 const ZONE_KINDS: Zone['kind'][] = ['inverted', 'macro_fog'];
 /** These end up inside level codes, so they never change with the language; see levelText(). */
@@ -367,7 +369,9 @@ export function createBlankCustomLevel(): LevelDef {
 }
 
 export function buildShareUrl(level: LevelDef): string {
-  // Inside the desktop app the page's own address is local, so links point at the web version.
-  const base = '__TAURI_INTERNALS__' in window ? WEB_URL : window.location.origin + window.location.pathname;
+  // Elsewhere (the desktop app, an itch.io embed, a local server) the page's own address is no
+  // good to share, so links point at the web version.
+  const { hostname, origin, pathname } = window.location;
+  const base = SHARE_HOSTS.includes(hostname) ? origin + pathname : WEB_URL;
   return base + '#level=' + encodeLevelToHash(level);
 }
