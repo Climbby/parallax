@@ -393,7 +393,7 @@ const PT: Record<StringKey, string> = {
   menu: 'Menu',
   fullscreen: 'Ecrã inteiro',
   bothPar: 'Medalha de ouro',
-  bothParHint: 'Cumpre os dois pares numa só tentativa',
+  bothParHint: 'Cumpre o tempo e as ações de referência na mesma tentativa',
 
   verification_required: 'Passa o nível primeiro para verificar antes de publicar.',
   duplicate_level: 'Este nível já foi publicado na Comunidade.',

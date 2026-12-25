@@ -287,7 +287,7 @@ function clampSteps(steps: number): number {
   return Math.max(-MAX_STEPS_PER_EVENT, Math.min(MAX_STEPS_PER_EVENT, steps));
 }
 
-function isTextEntry(target: EventTarget | undefined): boolean {
+export function isTextEntry(target: EventTarget | undefined): boolean {
   if (target instanceof HTMLInputElement) return !NON_TEXT_INPUTS.has(target.type);
   return (
     target instanceof HTMLTextAreaElement ||

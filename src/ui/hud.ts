@@ -503,7 +503,9 @@ export class HudController {
     this.toolbar.append(this.restartButton, this.pickerToggle, this.fullscreenButton, this.menuToggle);
   }
 
-  private toggleFullscreen(): void {
+  /** Does nothing where the browser has no fullscreen. */
+  toggleFullscreen(): void {
+    if (this.fullscreenButton.hidden) return;
     const change = document.fullscreenElement
       ? document.exitFullscreen()
       : document.documentElement.requestFullscreen();

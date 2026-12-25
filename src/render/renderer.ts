@@ -24,6 +24,8 @@ import { DEFAULT_TUNING } from '../engine/camera';
 import { DEFAULT_CHASM_MAX_ZOOM, spansChasm } from '../engine/simulation';
 import { SANDBOX_CHAPTER } from '../levels/chapters';
 import { levelName } from '../levels/localize';
+import { drawReticleSkin } from '../skins/skinRenderer';
+import type { SkinSelection } from '../skins/skins';
 import { Surface, TAU, clamp, lerp, smoothstep } from './surface';
 
 export interface Viewport {
@@ -123,10 +125,10 @@ export function overworldNodeRadius(levels: LevelDef[]): number {
 
 interface ReticleOptions {
   camera: CameraState;
-  effects: AnchorEffect[];
   radius: number;
-  color: string;
-  tickColor: string;
+  /** Paints the player emerald, whatever accent is chosen. */
+  completed: boolean;
+  inverted: boolean;
   boost: number;
   /** camera.speed is enough to break a crystal in this level. */
   shattering: boolean;
@@ -137,6 +139,7 @@ export class Renderer {
   private readonly s: Surface;
   private readonly reducedMotion: MediaQueryList;
   private theme = NEUTRAL_THEME;
+  private skin: SkinSelection = { skinId: 'aperture', accentId: 'default' };
 
   private vignetteKey = '';
   private alarmGradient: CanvasGradient | null = null;
@@ -156,6 +159,10 @@ export class Renderer {
     this.s = new Surface(canvas);
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.resize();
+  }
+
+  setSkin(sel: SkinSelection): void {
+    this.skin = { ...sel };
   }
 
   resize(): Viewport {
@@ -223,10 +230,9 @@ export class Renderer {
       }
       this.drawReticle({
         camera,
-        effects: state.anchorEffects,
         radius: tuning.playerBaseScreenRadius,
-        color: state.completed ? COLOR.emerald : COLOR.text,
-        tickColor: state.inInvertedZone ? COLOR.violet : COLOR.dim,
+        completed: state.completed,
+        inverted: state.inInvertedZone,
         boost: state.slingshotBoost,
         shattering: camera.speed >= breakSpeed,
         nowSec,
@@ -1216,12 +1222,6 @@ export class Renderer {
     const { cx, cy } = s;
     const r = o.radius;
 
-    if (o.boost > 1) {
-      const beat = 0.5 + 0.5 * Math.sin(o.nowSec * 9);
-      s.circle(cx, cy, r + 7, COLOR.amber, 0.18, 9);
-      s.circle(cx, cy, r + 4, COLOR.amber, 1, 2);
-      s.circle(cx, cy, r + 11 + beat * 2, COLOR.gold, 0.55, 1);
-    }
     if (o.shattering) {
       const heading = Math.atan2(o.camera.vy, o.camera.vx);
       s.circle(cx, cy, r + 18, COLOR.cyan, 0.4, 1);
@@ -1230,31 +1230,17 @@ export class Renderer {
       s.strokeLit(COLOR.ice, 1, 2.5);
     }
 
-    s.fillCircle(cx, cy, r, this.theme.bg, 0.55);
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, TAU);
-    s.strokeLit(o.boost > 1 ? COLOR.gold : o.color, 1, 2);
-    s.fillCircle(cx, cy, Math.max(1.5, r * 0.14), o.color, 1);
-
-    // Caliper ticks: squeeze on zoom in, spread on zoom out, then settle.
-    let newest = Infinity;
-    let kick = 0;
-    for (const e of o.effects) {
-      if (e.age >= newest) continue;
-      newest = e.age;
-      kick = e.direction * Math.exp(-e.age * 8);
-    }
-    const pending = clamp(Math.log2(o.camera.targetZoom / o.camera.zoom) || 0, -1, 1);
-    const squeeze = clamp(pending * 0.5 + kick, -1, 1);
-    const gap = 6 - squeeze * (squeeze > 0 ? 9 : 11);
-    ctx.beginPath();
-    for (let i = 0; i < 4; i++) {
-      const c = Math.cos(i * HALF_PI);
-      const d = Math.sin(i * HALF_PI);
-      ctx.moveTo(cx + c * (r + gap), cy + d * (r + gap));
-      ctx.lineTo(cx + c * (r + gap + 6), cy + d * (r + gap + 6));
-    }
-    s.stroke(o.tickColor, 1, 2);
+    // The skin draws its own body, boost rings and inverted-zone marks.
+    const { camera } = o;
+    drawReticleSkin(ctx, cx, cy, r, o.completed ? { ...this.skin, accentId: 'emerald' } : this.skin, {
+      nowSec: o.nowSec,
+      vx: camera.vx,
+      vy: camera.vy,
+      speed: camera.speed,
+      zoom: camera.zoom,
+      slingshotBoost: o.boost,
+      inInvertedZone: o.inverted,
+    });
   }
 
   private drawBrokenReticle(radius: number, since: number, reason: DeathReason | null): void {
@@ -1351,10 +1337,9 @@ export class Renderer {
     if (tuning.showAnchorTether) this.drawTethers(anchorEffects);
     this.drawReticle({
       camera,
-      effects: anchorEffects,
       radius: tuning.playerBaseScreenRadius,
-      color: COLOR.text,
-      tickColor: COLOR.dim,
+      completed: false,
+      inverted: false,
       boost: 1,
       shattering: false,
       nowSec,

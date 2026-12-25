@@ -110,6 +110,8 @@ export function detectLevelTags(level: LevelDef): string[] {
     ['anchor', !!level.anchors?.length],
     ['inverted', hasZone('inverted')],
     ['fog', hasZone('macro_fog')],
+    ['spike', level.walls.some((w) => w.kind === 'spike')],
+    ['chasm', hasZone('chasm')],
   ];
   return tags.filter(([, found]) => found).map(([tag]) => tag);
 }

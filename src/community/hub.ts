@@ -85,6 +85,8 @@ const TAGS: { id: string; label: StringKey; color: string; icon: string }[] = [
   },
   { id: 'inverted', label: 'inverted', color: '#A855F7', icon: 'M3 7.5h13l-3.5-4M17 12.5H4l3.5 4' },
   { id: 'fog', label: 'fog', color: '#8391A7', icon: 'M3 5.5h14M3 10h3M8.5 10h8.5M3 14.5h9M14.5 14.5H17' },
+  { id: 'spike', label: 'spike', color: '#FB3B5C', icon: 'M3 15h14M3 15l2.33-9 2.33 9L10 6l2.33 9 2.34-9L17 15' },
+  { id: 'chasm', label: 'chasm', color: '#818CF8', icon: 'M2 6h5l1.5 11M18 6h-5l-1.5 11M7 6q3-3 6 0' },
 ];
 
 const ICON = {

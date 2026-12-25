@@ -13,7 +13,7 @@ import { loadMyLevels, markMyLevelVerified, upsertMyLevel } from './community/my
 import { buildShareUrl, createBlankCustomLevel, decodeLevelFromHash, encodeLevelToHash } from './editor/codec';
 import { LevelEditor } from './editor/editor';
 import { createCamera, DEFAULT_TUNING, screenToWorld } from './engine/camera';
-import { InputController, type FrameInput } from './engine/input';
+import { InputController, isTextEntry, type FrameInput } from './engine/input';
 import { createSimState, stepOverworld, stepSim } from './engine/simulation';
 import { loadRecords, loadTuning, saveRecord, saveTuning } from './engine/storage';
 import { langTag, setLang, t, type Lang } from './i18n';
@@ -21,6 +21,8 @@ import { getChapters, SANDBOX_CHAPTER } from './levels/chapters';
 import { LEVELS } from './levels/levels';
 import { localizeLevel } from './levels/localize';
 import { overworldNodeRadius, Renderer } from './render/renderer';
+import { SkinModal } from './skins/skinModal';
+import { loadSkinSelection, SKINS } from './skins/skins';
 import type { AnchorEffect, AppMode, GameEvent, LevelDef, SimState, TuningConfig } from './types';
 import { HudController } from './ui/hud';
 
@@ -43,6 +45,12 @@ let tuning: TuningConfig = loadTuning();
 let records = loadRecords();
 
 const renderer = new Renderer(canvas);
+let skinSelection = loadSkinSelection();
+// Cleared records can lock a saved skin again. The accent is always free.
+if (!SKINS.find((skin) => skin.id === skinSelection.skinId)?.checkUnlock(records, LEVELS).unlocked) {
+  skinSelection = { ...skinSelection, skinId: 'aperture' };
+}
+renderer.setSkin(skinSelection);
 const sound = new SoundEngine();
 const input = new InputController(canvas);
 const hud = new HudController(
@@ -59,6 +67,7 @@ const hud = new HudController(
     },
     onOpenEditor: openFromHud,
     onOpenCommunity: openCommunity,
+    onOpenSkins: openSkins,
     onBackToEditor: () => openEditor(),
     onCopyShareLink: () => void copyShareLink(),
     onLanguageChange: changeLanguage,
@@ -66,6 +75,13 @@ const hud = new HudController(
   hudRoot,
 );
 // After the HUD, which replaces everything inside its root.
+const skinModal = new SkinModal(hudRoot, LEVELS, {
+  onChange: (sel) => {
+    skinSelection = sel;
+    renderer.setSkin(sel);
+  },
+  onClose: closedSkins,
+});
 const editor = new LevelEditor(hudRoot, canvas, {
   onTestLevel: (level) => {
     const saved = upsertMyLevel(level, editingLocalId);
@@ -172,6 +188,7 @@ function launchCustomLevel(
 ): void {
   closeEditor();
   hub.close();
+  skinModal.close();
   activeCustom = { ...source, level, fromEditor };
   if (fromEditor) clearLevelLink();
   startLevel(level);
@@ -287,6 +304,25 @@ async function copyShareLink(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- Skins
+
+function openSkins(): void {
+  screenId++;
+  closeEditor();
+  hub.close();
+  hud.hideVictory();
+  skinModal.open(records, skinSelection);
+  sound.updateContinuous(0, 0, tuning.muted);
+}
+
+function closedSkins(): void {
+  holdBlocked = true;
+  // A finished run lost its victory panel on the way in, so it can't be left on screen.
+  if (mode !== 'playing' || !sim.completed) return;
+  if (activeCustom?.fromEditor) openEditor();
+  else openOverworld(sim.levelDef);
+}
+
 // ---------------------------------------------------------------- Community
 
 function openCommunity(): void {
@@ -380,6 +416,7 @@ function changeLanguage(lang: Lang): void {
     sim.hints = (sim.levelDef.hints ?? []).map((hint) => ({ ...hint }));
   }
   hud.refreshLanguage();
+  skinModal.refreshLanguage();
   hub.refreshLanguage();
   editor.refreshLanguage();
 }
@@ -400,11 +437,12 @@ function onSimEvent(event: GameEvent): void {
       bestTime: event.time,
       bestActions: event.actions,
       completed: true,
+      bothPar: event.bothPar,
       ghost: sim.currentGhostRecording,
     });
     records = loadRecords();
   }
-  hud.showVictory(level, event.time, event.actions, event.parTime, event.parActions, level.id === FINAL_LEVEL_ID);
+  hud.showVictory(level, event.time, event.actions, event.parTime, event.parActions, level.id === FINAL_LEVEL_ID, event.bothPar);
 
   const run = activeCustom;
   if (!run) return;
@@ -516,7 +554,7 @@ function tick(now: number): void {
 
   // Consumed even while editing, so nothing is left queued for the game.
   let frame = input.consumeFrameInput(nowSec);
-  if (editor.isOpen() || hub.isOpen()) {
+  if (editor.isOpen() || hub.isOpen() || skinModal.isOpen()) {
     sound.updateContinuous(0, 0, tuning.muted);
     editor.render(nowSec);
     requestAnimationFrame(tick);
@@ -545,6 +583,17 @@ window.addEventListener('hashchange', () => {
   const id = communityIdIn(window.location.hash);
   if (id) void openCommunityLink(id);
   else openLevelLink(window.location.hash);
+});
+/** F toggles fullscreen. The editor uses the same key to fit the view. */
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyF' || e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (editor.isOpen() || hub.isOpen() || skinModal.isOpen()) return;
+  // The path, not the target: the problem report types inside a shadow root.
+  const target = e.composedPath()[0];
+  if (isTextEntry(target ?? null)) return;
+  if (target !== document.body && target !== canvas && !hudRoot.contains(target as Node)) return;
+  e.preventDefault();
+  hud.toggleFullscreen();
 });
 window.addEventListener('pagehide', () => {
   if (editor.isOpen()) saveDraft();
