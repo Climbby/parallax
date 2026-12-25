@@ -2,6 +2,7 @@ import type {
   AnchorEffect,
   AnchorPin,
   CameraState,
+  DeathReason,
   EyeSentinel,
   GhostSample,
   HintText,
@@ -19,6 +20,8 @@ import type {
   Zone,
 } from '../types';
 import { formatActions } from '../i18n';
+import { DEFAULT_TUNING } from '../engine/camera';
+import { DEFAULT_CHASM_MAX_ZOOM, spansChasm } from '../engine/simulation';
 import { SANDBOX_CHAPTER } from '../levels/chapters';
 import { levelName } from '../levels/localize';
 import { Surface, TAU, clamp, lerp, smoothstep } from './surface';
@@ -37,14 +40,9 @@ export interface ChapterMeta {
 }
 
 const COLOR = {
-  bg: '#07090E',
-  grid: '#8FA6CC',
   text: '#F2F4F8',
   dim: '#A3ACBA',
   faint: '#5B6678',
-  wall: '#141926',
-  wallEdge: '#334155',
-  wallTick: '#64748B',
   cyan: '#22D3EE',
   ice: '#E6FBFF',
   sky: '#38BDF8',
@@ -55,7 +53,37 @@ const COLOR = {
   crimson: '#F43F5E',
   doorFill: '#1C1116',
   doorEdge: '#F9734E',
+  spikeFill: '#3B0A16',
+  voidFill: '#020306',
 } as const;
+
+interface Theme {
+  bg: string;
+  grid: string;
+  wall: string;
+  wallEdge: string;
+  wallTick: string;
+}
+
+/** Sandbox, custom levels and any chapter without a theme of its own. */
+const NEUTRAL_THEME: Theme = {
+  bg: '#080A10',
+  grid: '#94A3B8',
+  wall: '#161B26',
+  wallEdge: '#384354',
+  wallTick: '#64748B',
+};
+
+/** Keyed by LevelDef.chapter. Tinted obsidian: the mood changes, the contrast doesn't. */
+const CHAPTER_THEMES: Record<number, Theme> = {
+  1: { bg: '#07090E', grid: '#86B4CE', wall: '#141926', wallEdge: '#334155', wallTick: '#64748B' },
+  2: { bg: '#0E070A', grid: '#CE8E9E', wall: '#221218', wallEdge: '#5C2838', wallTick: '#A15A6E' },
+  3: { bg: '#060D0B', grid: '#7CC4A8', wall: '#10221C', wallEdge: '#255344', wallTick: '#4C967D' },
+  4: { bg: '#0A0712', grid: '#A996DA', wall: '#1B132B', wallEdge: '#4A3370', wallTick: '#8064B4' },
+  5: { bg: '#0E0B06', grid: '#CEB07C', wall: '#241C0F', wallEdge: '#5E4722', wallTick: '#A07E45' },
+  6: { bg: '#0D060D', grid: '#CA8CCE', wall: '#231124', wallEdge: '#612A63', wallTick: '#A657A9' },
+  [SANDBOX_CHAPTER]: NEUTRAL_THEME,
+};
 
 const HALF_PI = Math.PI / 2;
 /** Seconds an anchor effect stays visible. */
@@ -108,9 +136,9 @@ interface ReticleOptions {
 export class Renderer {
   private readonly s: Surface;
   private readonly reducedMotion: MediaQueryList;
+  private theme = NEUTRAL_THEME;
 
   private vignetteKey = '';
-  private fogGradient: CanvasGradient | null = null;
   private alarmGradient: CanvasGradient | null = null;
 
   /** When each door was first seen open; -Infinity if it was already open. */
@@ -147,7 +175,8 @@ export class Renderer {
     const { s } = this;
     const { camera } = state;
     this.tick(nowSec);
-    s.begin(camera, COLOR.bg);
+    this.theme = CHAPTER_THEMES[state.levelDef.chapter] ?? NEUTRAL_THEME;
+    s.begin(camera, this.theme.bg);
 
     if (state.screenShake > 0.05 && !this.reducedMotion.matches) {
       const amp = Math.min(state.screenShake, 40);
@@ -172,7 +201,7 @@ export class Renderer {
     this.drawParticles(state.particles);
 
     this.updateVignettes();
-    if (state.fogIntensity > 0) this.drawFog(state.fogIntensity);
+    if (state.fogIntensity > 0) this.drawFog(state.fogIntensity, tuning.playerBaseScreenRadius, nowSec);
 
     // Threats, aim and the player stay readable above the fog.
     let maxCharge = 0;
@@ -184,7 +213,7 @@ export class Renderer {
 
     if (state.dead) {
       this.diedAt ??= nowSec;
-      this.drawBrokenReticle(tuning.playerBaseScreenRadius, nowSec - this.diedAt);
+      this.drawBrokenReticle(tuning.playerBaseScreenRadius, nowSec - this.diedAt, state.deathReason);
     } else {
       this.diedAt = null;
       this.drawTrail(state.trail, camera);
@@ -265,7 +294,7 @@ export class Renderer {
         ctx.moveTo(-48, y);
         ctx.lineTo(s.width + 48, y);
       }
-      s.stroke(COLOR.grid, alphas[l], width);
+      s.stroke(this.theme.grid, alphas[l], width);
     }
 
     // Registration crosses where the larger lines meet.
@@ -284,7 +313,7 @@ export class Renderer {
           ctx.lineTo(x, y + 4);
         }
       }
-      s.stroke(COLOR.grid, alpha, width);
+      s.stroke(this.theme.grid, alpha, width);
     }
   }
 
@@ -302,13 +331,17 @@ export class Renderer {
     ctx.beginPath();
     ctx.rect(x0, y0, x1 - x0, y1 - y0);
     if (zone.kind === 'macro_fog') {
-      s.fill('#000000', 0.22);
-      s.dashedWorldRect(zone.x, zone.y, zone.w, zone.h, COLOR.faint, 0.55, 1);
+      s.fill('#030407', 0.5);
+      s.dashedWorldRect(zone.x, zone.y, zone.w, zone.h, COLOR.faint, 0.8, 1.25);
+      return;
+    }
+    if (zone.kind === 'chasm') {
+      this.drawChasm(zone, x0, y0, x1, y1);
       return;
     }
 
     s.fill(COLOR.violet, 0.045);
-    this.hatch(x0, y0, x1, y1);
+    this.hatch(x0, y0, x1, y1, COLOR.violet, 0.12);
     s.dashedWorldRect(zone.x, zone.y, zone.w, zone.h, COLOR.violet, 0.9, 1.5);
 
     // Two opposed arrows in the zone's corner: directions swap in here.
@@ -327,8 +360,62 @@ export class Renderer {
     s.stroke(COLOR.violet, 1, 1.75);
   }
 
+  /** A void with its rim lit by whether the player spans it. Takes its visible box; the path is set. */
+  private drawChasm(zone: Zone, x0: number, y0: number, x1: number, y1: number): void {
+    const { s } = this;
+    const { ctx } = s;
+    const maxZoom = zone.chasmMaxZoom ?? DEFAULT_CHASM_MAX_ZOOM;
+    const safe = spansChasm(zone, s.zoom);
+    s.fill(COLOR.voidFill, 1);
+    this.hatch(x0, y0, x1, y1, safe ? COLOR.cyan : COLOR.amber, safe ? 0.32 : 0.36);
+
+    const rim = safe ? COLOR.emerald : COLOR.crimson;
+    ctx.beginPath();
+    s.addWorldRect(zone.x, zone.y, zone.w, zone.h);
+    s.strokeLit(rim, 1, 2, 8);
+
+    // The gauge sits at the zone's centre, or as near as the screen allows.
+    const left = Math.max(x0, 0);
+    const right = Math.min(x1, s.width);
+    const top = Math.max(y0, 0);
+    const bottom = Math.min(y1, s.height);
+    const room = Math.min(right - left, bottom - top);
+    const label = `≤ ${Number(maxZoom.toFixed(2))}×`;
+    const labelWidth = s.textWidth(label, 13, { weight: 700, mono: true });
+    if (right - left < labelWidth + 12 || bottom - top < 24) return;
+
+    // Two rings: the size you are, and the dashed size you have to reach.
+    const you = DEFAULT_TUNING.playerBaseScreenRadius;
+    const need = (you * s.zoom) / maxZoom;
+    const outer = Math.max(you, need);
+    const showRings = need > 3 && room > outer * 2 + 56;
+    const padX = Math.max(labelWidth / 2 + 6, showRings ? outer + 8 : 0);
+    const padY = showRings ? outer + 28 : 12;
+    const inside = (v: number, lo: number, hi: number): number => (lo > hi ? (lo + hi) / 2 : clamp(v, lo, hi));
+    const x = inside(s.sx(zone.x + zone.w / 2), left + padX, right - padX);
+    const y = inside(s.sy(zone.y + zone.h / 2), top + padY, bottom - padY);
+    if (showRings) {
+      s.fillCircle(x, y, outer + 4, COLOR.voidFill, 0.85);
+      s.circle(x, y, you, COLOR.text, 0.75, 1.25);
+      s.dashedCircle(x, y, need, rim, 1, 1.75);
+      // Scale bar as wide as the size to reach.
+      const bar = y + outer + 9;
+      ctx.beginPath();
+      s.addLine(x - need, bar, x + need, bar);
+      s.addLine(x - need, bar - 3, x - need, bar + 3);
+      s.addLine(x + need, bar - 3, x + need, bar + 3);
+      s.stroke(rim, 1, 1.25);
+    }
+    s.text(label, x, showRings ? y + outer + 21 : y, 13, {
+      color: rim,
+      weight: 700,
+      mono: true,
+      outline: COLOR.voidFill,
+    });
+  }
+
   /** Diagonals on a power-of-two world step; the in-between ones fade in as you zoom. */
-  private hatch(x0: number, y0: number, x1: number, y1: number): void {
+  private hatch(x0: number, y0: number, x1: number, y1: number, color: string, alpha: number): void {
     const { s } = this;
     const { ctx } = s;
     const octave = Math.log2(s.zoom);
@@ -348,7 +435,7 @@ export class Renderer {
         ctx.moveTo(left, c - left);
         ctx.lineTo(right, c - right);
       }
-      s.stroke(COLOR.violet, odd ? 0.12 * f : 0.12, 1);
+      s.stroke(color, odd ? alpha * f : alpha, 1);
     }
   }
 
@@ -392,17 +479,18 @@ export class Renderer {
     for (const wall of walls) {
       if (wall.kind === 'solid') s.addWorldRect(wall.x, wall.y, wall.w, wall.h);
     }
-    s.stroke(COLOR.wallEdge, 1, 3);
-    s.fill(COLOR.wall, 1);
+    s.stroke(this.theme.wallEdge, 1, 3);
+    s.fill(this.theme.wall, 1);
 
     ctx.beginPath();
     for (const wall of walls) {
       if (wall.kind === 'solid') this.addCornerTicks(wall);
     }
-    s.stroke(COLOR.wallTick, 0.6, 1);
+    s.stroke(this.theme.wallTick, 0.6, 1);
 
     for (const wall of walls) {
       if (wall.kind === 'door') this.drawDoor(wall, nowSec);
+      else if (wall.kind === 'spike') this.drawSpike(wall);
       else if (wall.kind === 'crystal' && !wall.broken) this.drawCrystal(wall, speed);
       if (wall.label && !wall.broken) this.drawWallLabel(wall, wall.label);
     }
@@ -436,7 +524,7 @@ export class Renderer {
       s.text(label, x, s.sy(wall.y + wall.h / 2), px, { color: COLOR.dim });
     } else if (Math.max(wall.w, wall.h) * s.zoom > 60) {
       // Crystals and doors carry their own markings, so the label sits above them.
-      s.text(label, x, s.sy(wall.y) - 14, 12, { color: COLOR.dim, outline: COLOR.bg });
+      s.text(label, x, s.sy(wall.y) - 14, 12, { color: COLOR.dim, outline: this.theme.bg });
     }
   }
 
@@ -486,6 +574,77 @@ export class Renderer {
     if (need > 0 && long * s.zoom > 60) this.drawSpeedBadge(wall, need, breakable);
   }
 
+  /** Tooth tips sit exactly on the collision edge, so what looks sharp is what kills. */
+  private drawSpike(wall: Wall): void {
+    const { s } = this;
+    const { ctx } = s;
+    const x0 = s.sx(wall.x);
+    const y0 = s.sy(wall.y);
+    const w = wall.w * s.zoom;
+    const h = wall.h * s.zoom;
+    const depth = Math.min(9, Math.min(w, h) * 0.32);
+
+    ctx.beginPath();
+    // Too thin for teeth: a solid bright line still reads as lethal.
+    if (depth < 1.5) {
+      if (s.addWorldRect(wall.x, wall.y, wall.w, wall.h)) s.fill(COLOR.crimson, 1);
+      return;
+    }
+    const inset = depth / s.zoom;
+    if (!s.addWorldRect(wall.x + inset, wall.y + inset, wall.w - inset * 2, wall.h - inset * 2)) {
+      // The body can be off screen while a row of teeth is still on it.
+      if (!s.visible(x0 + w / 2, y0 + h / 2, Math.max(w, h) / 2 + 4)) return;
+    }
+    s.fill(COLOR.spikeFill, 1);
+
+    // Row by row: rows overlap at the corners, and in one path they would cut holes there.
+    for (const side of [0, 1]) {
+      const out = side === 0 ? -depth : depth;
+      ctx.beginPath();
+      this.addTeeth(x0, w, s.width, y0 + side * h - out, out, s.height, wall.w, false);
+      s.fill(COLOR.crimson, 1);
+      ctx.beginPath();
+      this.addTeeth(y0, h, s.height, x0 + side * w - out, out, s.width, wall.h, true);
+      s.fill(COLOR.crimson, 1);
+    }
+  }
+
+  /**
+   * One row of teeth along a side: `from` and `length` run along it, `base` and `depth` across.
+   * The count doubles as you zoom in, so teeth split in place instead of crawling.
+   */
+  private addTeeth(
+    from: number,
+    length: number,
+    alongSize: number,
+    base: number,
+    depth: number,
+    acrossSize: number,
+    worldLength: number,
+    vertical: boolean,
+  ): void {
+    if (Math.max(base, base + depth) < -8 || Math.min(base, base + depth) > acrossSize + 8) return;
+    const { ctx } = this.s;
+    const coarse = Math.max(1, Math.round(worldLength / 16));
+    const count = Math.max(1, Math.round(coarse * 2 ** Math.floor(Math.log2(length / coarse / 9))));
+    const pitch = length / count;
+    const first = clamp(Math.floor((-8 - from) / pitch), 0, count);
+    const last = clamp(Math.ceil((alongSize + 8 - from) / pitch), 0, count);
+    for (let i = first; i < last; i++) {
+      const a = from + i * pitch;
+      if (vertical) {
+        ctx.moveTo(base, a);
+        ctx.lineTo(base + depth, a + pitch / 2);
+        ctx.lineTo(base, a + pitch);
+      } else {
+        ctx.moveTo(a, base);
+        ctx.lineTo(a + pitch / 2, base + depth);
+        ctx.lineTo(a + pitch, base);
+      }
+      ctx.closePath();
+    }
+  }
+
   private drawSpeedBadge(wall: Wall, need: number, breakable: boolean): void {
     const { s } = this;
     const { ctx } = s;
@@ -499,10 +658,10 @@ export class Renderer {
     const label = String(Math.round(need));
     const width = s.textWidth(label, 12, { weight: 700, mono: true }) + 25;
     const left = s.snap((x0 + x1) / 2 - width / 2);
-    const ink = breakable ? COLOR.bg : COLOR.ice;
+    const ink = breakable ? this.theme.bg : COLOR.ice;
     ctx.beginPath();
     ctx.rect(left, s.snap(y - 10), width, 20);
-    s.fill(breakable ? COLOR.ice : COLOR.bg, 1);
+    s.fill(breakable ? COLOR.ice : this.theme.bg, 1);
     s.stroke(COLOR.cyan, 0.9, 1);
     // Speed bolt, drawn as a path so it never turns into a colour emoji.
     const bx = left + 11;
@@ -579,7 +738,7 @@ export class Renderer {
     if (lock > 3) {
       ctx.beginPath();
       s.addRegular((x0 + x1) / 2, (y0 + y1) / 2, lock, 4, 0);
-      s.fill(COLOR.bg, closed);
+      s.fill(this.theme.bg, closed);
       s.stroke(COLOR.amber, closed, 1.5);
     }
   }
@@ -631,7 +790,7 @@ export class Renderer {
     if (active && mouseInside) s.line(x, y, cursor.x, cursor.y, COLOR.sky, 0.9, 1.5);
     if (!s.visible(x, y, r * 2 + 8)) return;
 
-    s.fillCircle(x, y, r, COLOR.bg, 1);
+    s.fillCircle(x, y, r, this.theme.bg, 1);
     ctx.beginPath();
     s.addCircle(x, y, r);
     for (let i = 0; i < 4; i++) {
@@ -665,7 +824,7 @@ export class Renderer {
       }
       ctx.beginPath();
       s.addRegular(x, y, size, 4, 0);
-      s.fill(COLOR.bg, 1 - detail);
+      s.fill(this.theme.bg, 1 - detail);
       s.stroke(color, 1 - detail, 1.5);
       ctx.beginPath();
       s.addRegular(x, y, size * 0.45, 4, 0);
@@ -674,7 +833,7 @@ export class Renderer {
     if (detail <= 0) return;
 
     // Close up: a milled lock with a keyhole.
-    s.fillCircle(x, y, r, COLOR.bg, detail);
+    s.fillCircle(x, y, r, this.theme.bg, detail);
     ctx.beginPath();
     if (s.addCircle(x, y, r)) s.strokeLit(color, detail, 2);
     if (r > 3000) return;
@@ -762,7 +921,7 @@ export class Renderer {
       color,
       weight: 700,
       mono: true,
-      outline: COLOR.bg,
+      outline: this.theme.bg,
     });
   }
 
@@ -801,7 +960,7 @@ export class Renderer {
       color: COLOR.gold,
       weight: 700,
       mono: true,
-      outline: COLOR.bg,
+      outline: this.theme.bg,
     });
   }
 
@@ -881,20 +1040,13 @@ export class Renderer {
     }
   }
 
-  /** Gradients depend only on the viewport size; strength comes from globalAlpha. */
+  /** The alarm gradient depends only on the viewport size; its strength comes from globalAlpha. */
   private updateVignettes(): void {
     const { s } = this;
     const key = `${s.width}x${s.height}`;
     if (key === this.vignetteKey) return;
     this.vignetteKey = key;
     const corner = Math.hypot(s.cx, s.cy);
-    const edge = Math.min(s.cx, s.cy);
-
-    const fog = s.ctx.createRadialGradient(s.cx, s.cy, edge * 0.45, s.cx, s.cy, edge * 1.05);
-    fog.addColorStop(0, 'rgba(3,4,7,0)');
-    fog.addColorStop(0.35, 'rgba(3,4,7,0.55)');
-    fog.addColorStop(1, 'rgba(3,4,7,0.985)');
-    this.fogGradient = fog;
 
     const alarm = s.ctx.createRadialGradient(s.cx, s.cy, corner * 0.62, s.cx, s.cy, corner);
     alarm.addColorStop(0, 'rgba(244,63,94,0)');
@@ -902,12 +1054,32 @@ export class Renderer {
     this.alarmGradient = alarm;
   }
 
-  private drawFog(intensity: number): void {
-    if (!this.fogGradient) return;
+  /** An opaque shroud whose aperture closes on the player, leaving a small ring to see by. */
+  private drawFog(intensity: number, playerRadius: number, nowSec: number): void {
     const { s } = this;
-    s.cover(this.fogGradient, intensity);
+    const { ctx } = s;
+    const corner = Math.hypot(s.cx, s.cy);
+    const closed = Math.max(playerRadius * 4, Math.min(s.cx, s.cy) * 0.32);
+    const ring = lerp(corner * 1.15, closed, smoothstep(0, 1, intensity));
+    const shroud = ctx.createRadialGradient(s.cx, s.cy, ring * 0.6, s.cx, s.cy, ring * 1.12);
+    shroud.addColorStop(0, 'rgba(3,4,7,0)');
+    shroud.addColorStop(0.7, 'rgba(3,4,7,0.8)');
+    shroud.addColorStop(1, 'rgba(3,4,7,1)');
+    s.cover(shroud, 1);
     // A hard lens edge, so it reads as a closing aperture instead of haze.
-    s.circle(s.cx, s.cy, Math.min(s.cx, s.cy) * 0.66, COLOR.faint, 0.5 * intensity, 1);
+    s.circle(s.cx, s.cy, ring, COLOR.dim, 0.5 * intensity, 1);
+
+    // Static: short ticks scattered around the aperture, reshuffled a few times a second.
+    const frame = this.reducedMotion.matches ? 0 : Math.floor(nowSec * 9) % 64;
+    ctx.beginPath();
+    for (let i = 0; i < 64; i++) {
+      const a = ((i + hash('fog-angle', i + frame * 64)) / 64) * TAU;
+      const from = ring * (1.06 + 1.1 * hash('fog-reach', i + frame * 64) ** 2);
+      const length = 3 + 7 * hash('fog-length', i + frame * 64);
+      ctx.moveTo(s.cx + Math.cos(a) * from, s.cy + Math.sin(a) * from);
+      ctx.lineTo(s.cx + Math.cos(a) * (from + length), s.cy + Math.sin(a) * (from + length));
+    }
+    s.stroke(COLOR.faint, 0.45 * intensity, 1);
   }
 
   private drawAlarm(charge: number, nowSec: number): void {
@@ -947,7 +1119,7 @@ export class Renderer {
     const x = s.sx(hint.x);
     const top = s.sy(hint.y) - ((lines.length - 1) * px * 1.3) / 2;
     lines.forEach((line, i) =>
-      s.text(line, x, top + i * px * 1.3, px, { color: COLOR.text, alpha: alpha * 0.92, outline: COLOR.bg }),
+      s.text(line, x, top + i * px * 1.3, px, { color: COLOR.text, alpha: alpha * 0.92, outline: this.theme.bg }),
     );
   }
 
@@ -1058,7 +1230,7 @@ export class Renderer {
       s.strokeLit(COLOR.ice, 1, 2.5);
     }
 
-    s.fillCircle(cx, cy, r, COLOR.bg, 0.55);
+    s.fillCircle(cx, cy, r, this.theme.bg, 0.55);
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, TAU);
     s.strokeLit(o.boost > 1 ? COLOR.gold : o.color, 1, 2);
@@ -1085,8 +1257,16 @@ export class Renderer {
     s.stroke(o.tickColor, 1, 2);
   }
 
-  private drawBrokenReticle(radius: number, since: number): void {
+  private drawBrokenReticle(radius: number, since: number, reason: DeathReason | null): void {
     const { s } = this;
+    if (reason === 'chasm') {
+      // Falls away instead of breaking apart.
+      const fall = smoothstep(0, 0.42, since);
+      if (fall >= 1) return;
+      s.circle(s.cx, s.cy, radius * (1 - fall), COLOR.text, 1 - fall * 0.6, 2);
+      s.circle(s.cx, s.cy, radius * (1 - fall) ** 2, COLOR.crimson, 1 - fall, 1.5);
+      return;
+    }
     const drift = 1 - Math.exp(-since * 7);
     const alpha = 1 - smoothstep(0.25, 0.8, since);
     s.circle(s.cx, s.cy, radius + drift * 90, COLOR.crimson, (1 - drift) * 0.9, 2);
@@ -1134,7 +1314,8 @@ export class Renderer {
     const { s } = this;
     this.tick(nowSec);
     this.diedAt = null;
-    s.begin(camera, COLOR.bg);
+    this.theme = CHAPTER_THEMES[1];
+    s.begin(camera, this.theme.bg);
     this.drawGrid(camera);
 
     if (this.nodeRadiusFor !== levels) {
@@ -1218,13 +1399,13 @@ export class Renderer {
     const small = clamp(px * 0.45, 12, 16);
     const showDescription = px >= 22;
     const y = s.sy(top) - r * 1.9 - (showDescription ? small * 1.6 : 0) - px * 0.5;
-    s.text(chapter.name, x, y, px, { color: chapter.color, alpha, weight: 700, align: 'left', outline: COLOR.bg });
+    s.text(chapter.name, x, y, px, { color: chapter.color, alpha, weight: 700, align: 'left', outline: this.theme.bg });
     if (showDescription) {
       s.text(chapter.description, x, y + px * 0.5 + small * 0.95, small, {
         color: COLOR.dim,
         alpha,
         align: 'left',
-        outline: COLOR.bg,
+        outline: this.theme.bg,
       });
     }
   }
@@ -1248,7 +1429,7 @@ export class Renderer {
     // Details give way to the ring once the node fills the screen.
     const detail = 1 - smoothstep(shortSide * 0.45, shortSide * 0.9, r);
 
-    s.fillCircle(x, y, r, COLOR.bg, 1);
+    s.fillCircle(x, y, r, this.theme.bg, 1);
     ctx.beginPath();
     if (s.addCircle(x, y, r)) {
       if (focused) s.strokeLit(color, 1, 2.5, 8);
@@ -1268,7 +1449,7 @@ export class Renderer {
       ctx.moveTo(x - k, y + k * 0.05);
       ctx.lineTo(x - k * 0.25, y + k * 0.75);
       ctx.lineTo(x + k, y - k * 0.7);
-      s.stroke(COLOR.bg, detail, clamp(k * 0.32, 1.5, 7));
+      s.stroke(this.theme.bg, detail, clamp(k * 0.32, 1.5, 7));
     } else if (r > 11 && level.chapter !== SANDBOX_CHAPTER) {
       s.text(String(level.indexInChapter), x, y + r * 0.03, clamp(r * 0.62, 9, 64), {
         color: COLOR.text,
@@ -1291,15 +1472,28 @@ export class Renderer {
 
     let labelY = y + r + (focused ? 24 : 16);
     if (done && record && r > 9) {
-      // Left pip: par time. Right pip: par actions.
+      // Par time, par actions, then the star for both in a single run.
       const size = clamp(r * 0.13, 3, 6);
-      const pips = [record.bestTime <= level.parTime, record.bestActions <= level.parActions];
-      pips.forEach((met, i) => {
+      const gap = size * 2.9;
+      const pips: [boolean, string][] = [
+        [record.bestTime <= level.parTime, COLOR.cyan],
+        [record.bestActions <= level.parActions, COLOR.emerald],
+      ];
+      pips.forEach(([met, pipColor], i) => {
         ctx.beginPath();
-        s.addRegular(x + (i === 0 ? -1 : 1) * size * 1.5, labelY - 2, size, 4, 0);
-        if (met) s.fill(COLOR.gold, 1);
+        s.addRegular(x + (i - 1) * gap, labelY - 2, size, 4, 0);
+        if (met) s.fill(pipColor, 1);
         else s.stroke(COLOR.faint, 1, 1.25);
       });
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -HALF_PI + (i * Math.PI) / 5;
+        const reach = size * (i % 2 === 0 ? 1.45 : 0.62);
+        ctx.lineTo(x + gap + Math.cos(a) * reach, labelY - 2 + Math.sin(a) * reach);
+      }
+      ctx.closePath();
+      if (record.bothPar) s.fill(COLOR.gold, 1);
+      else s.stroke(COLOR.faint, 1, 1.25);
       labelY += 17;
     }
     if (!focused && r < 22) return;
@@ -1308,14 +1502,14 @@ export class Renderer {
       color: focused ? COLOR.text : COLOR.dim,
       alpha: detail,
       weight: 600,
-      outline: COLOR.bg,
+      outline: this.theme.bg,
     });
     if (focused && done && record) {
       s.text(`${record.bestTime.toFixed(2)} s   ${formatActions(record.bestActions)}`, x, labelY + 20, 13, {
         color: COLOR.dim,
         alpha: detail,
         mono: true,
-        outline: COLOR.bg,
+        outline: this.theme.bg,
       });
     }
   }

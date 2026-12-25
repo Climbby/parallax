@@ -2,6 +2,7 @@ import type {
   AnchorEffect,
   AnchorPin,
   CameraState,
+  DeathReason,
   GameEvent,
   GhostSample,
   LevelDef,
@@ -10,6 +11,7 @@ import type {
   TuningConfig,
   Vec2,
   Wall,
+  Zone,
 } from '../types';
 import {
   applyZoomImpulse,
@@ -33,6 +35,7 @@ export const DEATH_DELAY = 0.5;
 export const ANCHOR_EFFECT_LIFE = 0.45;
 export const TRAIL_LIFE = 0.65;
 export const DEFAULT_SHATTER_SPEED = 220;
+export const DEFAULT_CHASM_MAX_ZOOM = 1.2;
 
 /** Seconds of continuous hold that cost one action. */
 const HOLD_ACTION_TIME = 0.35;
@@ -66,6 +69,12 @@ const CONTACT_SLOP = 1e-4;
 const MAX_SUBSTEPS = 4000;
 /** Largest log-zoom change per substep, so a growing player can't be pushed past a thin wall. */
 const MAX_SUBSTEP_LOG_ZOOM = 0.2;
+/** Spike overlap, as a fraction of the player radius, forgiven as a graze. About half a pixel. */
+const SPIKE_GRAZE = 0.04;
+/** Seconds the player may hang over a chasm while too small. */
+const CHASM_GRACE = 0.08;
+/** Smoothing only creeps up on the last fraction of a zoom, so being this close counts. */
+const CHASM_ZOOM_TOLERANCE = 1.005;
 /** Touching the same wall again within this long is one contact, not a new bump. */
 const CONTACT_GAP = 0.15;
 
@@ -73,6 +82,8 @@ const CYAN = ['#8ff2ff', '#4cd9f5', '#d8fbff'];
 const AMBER = ['#e0a64a', '#ffd48a', '#fff0d0'];
 const EMERALD = ['#4cc38a', '#9cf0c6', '#dcfff0'];
 const CRIMSON = ['#ef6a6a', '#ff3b4e', '#ffc2c2'];
+const SPARKS = ['#f43f5e', '#ffffff', '#ff8fa3'];
+const VOID = ['#22d3ee', '#f59e0b', '#64748b', '#e6fbff'];
 const CELEBRATION = [...AMBER, ...EMERALD, '#f2f4f8'];
 
 // ---------------------------------------------------------------- Private state
@@ -98,6 +109,9 @@ interface SimPrivate {
   ghostTimer: number;
   /** Wall id to the elapsedTime of its latest contact. */
   contacts: Map<string, number>;
+  /** Seconds and world units spent over a chasm while too small; both 0 when safe. */
+  chasmTime: number;
+  chasmTravel: number;
 }
 
 const simPrivate = new WeakMap<SimState, SimPrivate>();
@@ -120,7 +134,7 @@ function createControl(): ZoomControl {
 function privateOf(state: SimState): SimPrivate {
   let data = simPrivate.get(state);
   if (!data) {
-    data = { control: createControl(), trailTimer: 0, ghostTimer: 0, contacts: new Map() };
+    data = { control: createControl(), trailTimer: 0, ghostTimer: 0, contacts: new Map(), chasmTime: 0, chasmTravel: 0 };
     simPrivate.set(state, data);
   }
   return data;
@@ -378,6 +392,8 @@ interface Burst {
   /** Spawn inside this rectangle and fly out from its centre. */
   area?: { w: number; h: number };
   drift?: Vec2;
+  /** Fly towards the centre instead of away from it. */
+  inward?: boolean;
 }
 
 function spawnBurst(state: SimState, x: number, y: number, burst: Burst): void {
@@ -389,7 +405,7 @@ function spawnBurst(state: SimState, x: number, y: number, burst: Burst): void {
       offX || offY
         ? Math.atan2(offY, offX) + (Math.random() - 0.5) * 1.2
         : ((i + Math.random()) / burst.count) * Math.PI * 2;
-    const speed = (burst.speed * (0.35 + Math.random() * 0.9)) / zoom;
+    const speed = ((burst.inward ? -1 : 1) * burst.speed * (0.35 + Math.random() * 0.9)) / zoom;
     const life = burst.life * (0.6 + Math.random() * 0.6);
     state.particles.push({
       x: x + offX,
@@ -407,6 +423,69 @@ function spawnBurst(state: SimState, x: number, y: number, burst: Burst): void {
   if (excess > 0) state.particles.splice(0, excess);
 }
 
+// ---------------------------------------------------------------- Death
+
+function killPlayer(state: SimState, reason: DeathReason, shakeAmount: number, burst: Burst, emit: Emit): void {
+  const { camera } = state;
+  state.dead = true;
+  state.deathTimer = DEATH_DELAY;
+  state.deathReason = reason;
+  shake(state, shakeAmount);
+  spawnBurst(state, camera.x, camera.y, burst);
+  stopCamera(camera);
+  emit({ type: 'player_death', reason, x: camera.x, y: camera.y });
+}
+
+/** Whether a player at this zoom is big enough to span the chasm. */
+export function spansChasm(zone: Zone, zoom: number): boolean {
+  return zoom <= (zone.chasmMaxZoom ?? DEFAULT_CHASM_MAX_ZOOM) * CHASM_ZOOM_TOLERANCE;
+}
+
+/**
+ * Spikes and chasms, checked on every substep so that no dash skips them.
+ * `travel` and `dt` are the distance and time since the last check. True when one kills.
+ */
+function touchHazards(
+  state: SimState,
+  data: SimPrivate,
+  spikes: Wall[],
+  tuning: TuningConfig,
+  travel: number,
+  dt: number,
+  emit: Emit,
+): boolean {
+  const { camera } = state;
+  const { x, y } = camera;
+  const r = playerRadius(camera, tuning);
+
+  for (const spike of spikes) {
+    const hit = overlapWall(x, y, r, spike);
+    if (!hit || hit.depth <= r * SPIKE_GRAZE) continue;
+    killPlayer(state, 'spike', 12, { count: 44, colors: SPARKS, speed: 760, size: 3.5, life: 0.5 }, emit);
+    return true;
+  }
+
+  let falling = false;
+  let growing = true;
+  for (const z of state.zones) {
+    if (z.kind !== 'chasm' || !inZone(z, x, y) || spansChasm(z, camera.zoom)) continue;
+    falling = true;
+    if (!spansChasm(z, camera.targetZoom)) growing = false;
+  }
+  if (!falling) {
+    data.chasmTime = data.chasmTravel = 0;
+    return false;
+  }
+  data.chasmTime += dt;
+  data.chasmTravel += travel;
+  // A graze of the rim is forgiven, and so is a zoom out that is about to be big enough.
+  // Distance counts too, or a fast enough dash would leap the chasm within the grace time.
+  if (data.chasmTime < CHASM_GRACE && (growing || data.chasmTravel <= r)) return false;
+  const area = { w: r * 14, h: r * 14 };
+  killPlayer(state, 'chasm', 10, { count: 40, colors: VOID, speed: 230, size: 4, life: 0.5, area, inward: true }, emit);
+  return true;
+}
+
 // ---------------------------------------------------------------- Movement and collision
 
 function playerRadius(camera: CameraState, tuning: TuningConfig): number {
@@ -416,6 +495,7 @@ function playerRadius(camera: CameraState, tuning: TuningConfig): number {
 function blocks(wall: Wall): boolean {
   if (wall.kind === 'crystal') return !wall.broken;
   if (wall.kind === 'door') return !wall.open;
+  if (wall.kind === 'spike') return false;
   return true;
 }
 
@@ -530,6 +610,7 @@ function resolveWalls(
 /**
  * Steps the camera, then replays the motion in substeps shorter than half the player's
  * radius, so nothing is skipped or tunnelled through however fast the zoom is.
+ * False when a hazard killed the player on the way.
  */
 function movePlayer(
   state: SimState,
@@ -537,7 +618,7 @@ function movePlayer(
   tuning: TuningConfig,
   dt: number,
   emit: Emit,
-): void {
+): boolean {
   const { camera } = state;
   const { x: x0, y: y0, zoom: z0 } = camera;
   stepCamera(camera, dt, tuning.smoothing);
@@ -550,14 +631,17 @@ function movePlayer(
 
   // Wall pushes can't exceed the distance travelled plus the radius, hence the margin.
   const reach = distance * 2 + (3 * tuning.playerBaseScreenRadius) / Math.min(z0, z1);
-  const walls = state.walls.filter(
-    (w) => blocks(w) && x0 > w.x - reach && x0 < w.x + w.w + reach && y0 > w.y - reach && y0 < w.y + w.h + reach,
+  const near = state.walls.filter(
+    (w) => x0 > w.x - reach && x0 < w.x + w.w + reach && y0 > w.y - reach && y0 < w.y + w.h + reach,
   );
+  const walls = near.filter(blocks);
+  const spikes = near.filter((w) => w.kind === 'spike');
 
   camera.x = x0;
   camera.y = y0;
   camera.zoom = z0;
   let canRevert = resolveWalls(state, data, walls, tuning, emit);
+  if (touchHazards(state, data, spikes, tuning, 0, 0, emit)) return false;
   touchPickups(state, tuning, emit);
 
   let u = 0;
@@ -597,13 +681,17 @@ function movePlayer(
       camera.x = camera.targetX = x;
       camera.y = camera.targetY = y;
       camera.zoom = camera.targetZoom = zoom;
-      return;
+      return !touchHazards(state, data, spikes, tuning, 0, dt * (1 - u), emit);
     }
     canRevert = fits;
+    // After the walls had their say, so a spike behind a thin wall can't reach through it.
+    const travel = Math.hypot(camera.x - x, camera.y - y);
+    if (touchHazards(state, data, spikes, tuning, travel, dt * du, emit)) return false;
     u = nextU;
     f = nextF;
     touchPickups(state, tuning, emit);
   }
+  return true;
 }
 
 function touchPickups(state: SimState, tuning: TuningConfig, emit: Emit): void {
@@ -657,14 +745,18 @@ function activateSwitch(state: SimState, sw: MicroSwitch, emit: Emit): void {
 
 // ---------------------------------------------------------------- Level rules
 
+function inZone(z: Zone, x: number, y: number): boolean {
+  return x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h;
+}
+
 function updateZones(state: SimState, dt: number): void {
   const { x, y, zoom } = state.camera;
   let inverted = false;
   let fogged = false;
   for (const z of state.zones) {
-    if (x < z.x || x > z.x + z.w || y < z.y || y > z.y + z.h) continue;
+    if (!inZone(z, x, y)) continue;
     if (z.kind === 'inverted') inverted = true;
-    else if (zoom <= (z.fogMaxZoom ?? Infinity)) fogged = true;
+    else if (z.kind === 'macro_fog' && zoom <= (z.fogMaxZoom ?? Infinity)) fogged = true;
   }
   state.inInvertedZone = inverted;
   state.fogIntensity = clamp(state.fogIntensity + (fogged ? dt : -dt) * FOG_RATE, 0, 1);
@@ -718,13 +810,7 @@ function updateSentinels(state: SimState, viewport: Viewport, dt: number, emit: 
   if (highest >= 0) emit({ type: 'sentinel_see', charge: highest });
   if (!killed) return false;
 
-  state.dead = true;
-  state.deathTimer = DEATH_DELAY;
-  state.deathReason = 'sentinel';
-  shake(state, 14);
-  spawnBurst(state, camera.x, camera.y, { count: 36, colors: CRIMSON, speed: 480, size: 6, life: 0.7 });
-  stopCamera(camera);
-  emit({ type: 'player_death', reason: 'sentinel', x: camera.x, y: camera.y });
+  killPlayer(state, 'sentinel', 14, { count: 36, colors: CRIMSON, speed: 480, size: 6, life: 0.7 }, emit);
   return true;
 }
 
@@ -745,12 +831,15 @@ function updatePortal(state: SimState, dt: number, emit: Emit): void {
   shake(state, 5);
   spawnBurst(state, portal.x, portal.y, { count: 60, colors: CELEBRATION, speed: 520, size: 6, life: 1.2 });
   stopCamera(camera);
+  const parTime = state.elapsedTime <= levelDef.parTime;
+  const parActions = state.actionCount <= levelDef.parActions;
   emit({
     type: 'level_complete',
     time: state.elapsedTime,
     actions: state.actionCount,
-    parTime: state.elapsedTime <= levelDef.parTime,
-    parActions: state.actionCount <= levelDef.parActions,
+    parTime,
+    parActions,
+    bothPar: parTime && parActions,
   });
 }
 
@@ -823,8 +912,8 @@ export function stepSim(
   state.slingshotBoost = ctx.boost;
   state.actionCount += ctx.actions;
 
-  movePlayer(state, data, tuning, step, emit);
-  if (!updateSentinels(state, viewport, step, emit)) updatePortal(state, step, emit);
+  const alive = movePlayer(state, data, tuning, step, emit) && !updateSentinels(state, viewport, step, emit);
+  if (alive) updatePortal(state, step, emit);
   recordPath(state, data, step);
 }
 

@@ -78,7 +78,8 @@ export interface Wall {
   y: number;
   w: number;
   h: number;
-  kind: 'solid' | 'crystal' | 'door';
+  /** spike: never blocks, kills on touch. */
+  kind: 'solid' | 'crystal' | 'door' | 'spike';
   /** Crystal: minimum camera.speed (world units/s) that breaks it. */
   shatterSpeed?: number;
   /** Door: opens when the switches sharing this lockId are activated. */
@@ -144,10 +145,15 @@ export interface Zone {
   y: number;
   w: number;
   h: number;
-  /** inverted: zoom directions swap. macro_fog: vision is obscured when zoomed out. */
-  kind: 'inverted' | 'macro_fog';
+  /**
+   * inverted: zoom directions swap. macro_fog: vision is obscured when zoomed out.
+   * chasm: only a player zoomed out far enough spans it; anyone smaller falls in.
+   */
+  kind: 'inverted' | 'macro_fog' | 'chasm';
   /** macro_fog: the fog shows while camera.zoom is at or below this. */
   fogMaxZoom?: number;
+  /** chasm: crossing is safe while camera.zoom is at or below this. Defaults to 1.2. */
+  chasmMaxZoom?: number;
 }
 
 /** Goal: the player must be inside it AND within the target zoom band. */
@@ -240,13 +246,15 @@ export interface LevelRecord {
   bestTime: number;
   bestActions: number;
   completed: boolean;
+  /** Both pars were met in the same single run. */
+  bothPar?: boolean;
   /** Path of the bestTime run. */
   ghost?: GhostSample[];
 }
 
 // ---------------------------------------------------------------- Events
 
-export type DeathReason = 'sentinel' | 'hazard';
+export type DeathReason = 'sentinel' | 'hazard' | 'spike' | 'chasm';
 
 /** Hooks for audio and one-shot visuals. */
 export type GameEvent =
@@ -258,7 +266,15 @@ export type GameEvent =
   | { type: 'sentinel_see'; charge: number }
   | { type: 'player_death'; reason: DeathReason; x: number; y: number }
   | { type: 'portal_progress'; progress: number }
-  | { type: 'level_complete'; time: number; actions: number; parTime: boolean; parActions: boolean }
+  | {
+      type: 'level_complete';
+      time: number;
+      actions: number;
+      parTime: boolean;
+      parActions: boolean;
+      /** Both of the above, in this one run. */
+      bothPar: boolean;
+    }
   | { type: 'restart' };
 
 // ---------------------------------------------------------------- Runtime state

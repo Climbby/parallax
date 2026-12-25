@@ -32,9 +32,10 @@ function isGhostSample(value: unknown): value is GhostSample {
 
 function parseRecord(value: unknown): LevelRecord | null {
   if (!isObject(value)) return null;
-  const { bestTime, bestActions, completed, ghost } = value;
+  const { bestTime, bestActions, completed, bothPar, ghost } = value;
   if (typeof bestTime !== 'number' || typeof bestActions !== 'number') return null;
   const record: LevelRecord = { bestTime, bestActions, completed: completed === true };
+  if (bothPar === true) record.bothPar = true;
   if (Array.isArray(ghost) && ghost.length > 0 && ghost.every(isGhostSample)) record.ghost = ghost;
   return record;
 }
@@ -45,7 +46,10 @@ function compactGhost(ghost: GhostSample[]): GhostSample[] {
   return ghost.map((s) => ({ t: round(s.t), x: round(s.x), y: round(s.y), zoom: round(s.zoom) }));
 }
 
-/** Best time and best actions are kept separately; the ghost follows the best time. */
+/**
+ * Best time and best actions are kept separately; the ghost follows the best time.
+ * The dual-par medal stays once earned: separate bests can't prove it, only one run can.
+ */
 function mergeRecords(old: LevelRecord | undefined, next: LevelRecord): LevelRecord {
   if (!old?.completed) return next;
   if (!next.completed) return old;
@@ -54,6 +58,7 @@ function mergeRecords(old: LevelRecord | undefined, next: LevelRecord): LevelRec
     bestTime: fastest.bestTime,
     bestActions: Math.min(old.bestActions, next.bestActions),
     completed: true,
+    bothPar: Boolean(old.bothPar || next.bothPar),
   };
   if (fastest.ghost) merged.ghost = fastest.ghost;
   return merged;

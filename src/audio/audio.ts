@@ -1,4 +1,4 @@
-import type { GameEvent } from '../types';
+import type { DeathReason, GameEvent } from '../types';
 
 /** D major pentatonic, in semitones. The musical sounds are all tuned to it. */
 const PENTATONIC = [0, 2, 4, 7, 9];
@@ -138,9 +138,7 @@ export class SoundEngine {
         }
         break;
       case 'player_death':
-        this.tone({ freq: 1100, to: 55, type: 'sawtooth', gain: 0.24, decay: 0.32, cutoff: 3200 });
-        this.tone({ freq: 130, to: 32, gain: 0.6, decay: 0.7 });
-        this.noise({ gain: 0.25, decay: 0.22, filter: 'lowpass', freq: 3500, to: 200 });
+        this.death(event.reason);
         break;
       case 'level_complete':
         this.fanfare(event.parTime || event.parActions);
@@ -280,6 +278,36 @@ export class SoundEngine {
         echo: 0.5,
       });
     });
+  }
+
+  private death(reason: DeathReason): void {
+    if (reason === 'spike') {
+      // A blade snap: a bright click, then short inharmonic partials of struck steel.
+      this.noise({ gain: 0.42, decay: 0.035, filter: 'highpass', freq: 4200 });
+      [1, 1.47, 2.09, 3.31].forEach((ratio, i) => {
+        this.tone({
+          freq: 1480 * ratio,
+          to: 1390 * ratio,
+          type: i === 0 ? 'square' : 'triangle',
+          gain: 0.13 / (i + 1),
+          decay: 0.26 - i * 0.045,
+          echo: 0.2,
+        });
+      });
+      this.tone({ freq: 210, to: 46, gain: 0.5, decay: 0.2 });
+      return;
+    }
+    if (reason === 'chasm') {
+      // The floor goes: a long fall with the air closing over it, and a distant thud.
+      this.tone({ freq: 420, to: 28, type: 'triangle', gain: 0.4, attack: 0.012, decay: 0.75, echo: 0.35 });
+      this.tone({ freq: 428, to: 24, gain: 0.28, attack: 0.012, decay: 0.85 });
+      this.noise({ gain: 0.26, decay: 0.7, filter: 'lowpass', freq: 1600, to: 60, echo: 0.3 });
+      this.tone({ freq: 58, to: 30, gain: 0.5, at: 0.42, attack: 0.02, decay: 0.45 });
+      return;
+    }
+    this.tone({ freq: 1100, to: 55, type: 'sawtooth', gain: 0.24, decay: 0.32, cutoff: 3200 });
+    this.tone({ freq: 130, to: 32, gain: 0.6, decay: 0.7 });
+    this.noise({ gain: 0.25, decay: 0.22, filter: 'lowpass', freq: 3500, to: 200 });
   }
 
   private fanfare(par: boolean): void {
