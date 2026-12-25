@@ -1,0 +1,303 @@
+/*
+  Character panel. Tokens and fonts come from src/style.css; the frame matches the
+  community hub. The bottom-right corner belongs to the "Report a problem" button, so the
+  grid scrolls past it.
+*/
+
+.skins {
+  --skins-surface: #0b0f1a;
+  --skins-raise: #141b2b;
+  --skins-line: #263043;
+  --skins-active: #22d3ee;
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  background: rgb(7 9 14 / 0.8);
+  color: var(--text);
+  pointer-events: auto;
+}
+
+/* The game's own controls give way while the panel is open. */
+#hud-root.skins-open > :not(.skins) {
+  visibility: hidden;
+}
+
+.skins-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 960px;
+  height: 100%;
+  border: solid var(--skins-line);
+  border-width: 0 1px;
+  background: var(--skins-surface);
+}
+
+/* :is(#hud-root, ...) only raises the weight above the focus rule in style.css. */
+:is(#hud-root, body) .skins :focus-visible {
+  outline: 2px solid var(--skins-active);
+  outline-offset: 2px;
+}
+
+:is(#hud-root, body) .skins .skins-scroll:focus-visible {
+  outline: none;
+}
+
+.skins-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+/* Header */
+.skins-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: env(safe-area-inset-top, 0px) calc(12px + env(safe-area-inset-right, 0px)) 0 var(--left);
+  border-bottom: 1px solid var(--skins-line);
+}
+
+.skins-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.skins-tally {
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.skins-close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.skins-close:hover {
+  background: var(--skins-raise);
+  color: var(--text);
+}
+
+/* Colours */
+.skins-accents {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+  padding: 12px var(--right) 12px var(--left);
+  border-bottom: 1px solid var(--skins-line);
+}
+
+.skins-accents-label {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.skins-swatches {
+  display: flex;
+  gap: 4px;
+}
+
+.skins-swatch {
+  width: 40px;
+  height: 40px;
+  padding: 7px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.skins-swatch:hover {
+  background: var(--skins-raise);
+}
+
+.skins-swatch[aria-pressed='true'] {
+  border-color: var(--skins-active);
+}
+
+.skins-swatch-color {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 1px;
+}
+
+/* Hard stops: four flat colours, not a blend. */
+.skins-swatch-color.is-original {
+  background: conic-gradient(#f43f5e 0 25%, #f59e0b 0 50%, #a855f7 0 75%, #22d3ee 0);
+}
+
+/* Cards */
+.skins-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: var(--edge) var(--right) calc(88px + env(safe-area-inset-bottom, 0px)) var(--left);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-width: thin;
+  touch-action: pan-y;
+}
+
+.skins-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.skins-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  min-height: 208px;
+  padding: 16px 12px;
+  border: 1px solid var(--skins-line);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 13px/1.35 var(--font);
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.skins-card:hover:enabled {
+  border-color: var(--line-strong);
+  background: var(--skins-raise);
+}
+
+.skins-card[aria-pressed='true'],
+.skins-card[aria-pressed='true']:hover:enabled {
+  border-color: var(--skins-active);
+  box-shadow: inset 0 0 0 1px var(--skins-active);
+}
+
+.skins-preview {
+  flex: none;
+  width: 112px;
+  height: 104px;
+}
+
+.skins-name {
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.skins-desc {
+  margin-top: 2px;
+  color: var(--dim);
+  text-wrap: balance;
+}
+
+.skins-lock,
+.skins-progress {
+  display: none;
+}
+
+.skins-card.is-locked {
+  color: var(--dim);
+  cursor: default;
+}
+
+.skins-card.is-locked .skins-preview {
+  filter: grayscale(1);
+  opacity: 0.3;
+}
+
+.skins-card.is-locked .skins-desc {
+  display: none;
+}
+
+.skins-card.is-locked .skins-lock {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: block;
+  line-height: 0;
+}
+
+.skins-card.is-locked .skins-progress {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+}
+
+.skins-bar {
+  display: block;
+  height: 4px;
+  margin-bottom: 8px;
+  background: var(--skins-line);
+}
+
+.skins-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--text);
+}
+
+.skins-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 860px) {
+  .skins-panel {
+    border: 0;
+  }
+
+  .skins-grid {
+    grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .skins-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  /* The swatches need the whole row; the group keeps its name for screen readers. */
+  .skins-accents-label {
+    display: none;
+  }
+
+  .skins-accents {
+    padding-block: 8px;
+  }
+
+  .skins-swatches {
+    flex: 1;
+    justify-content: space-between;
+    margin: 0 -8px;
+  }
+
+  .skins-swatch {
+    width: 44px;
+    height: 44px;
+    padding: 9px;
+  }
+}
