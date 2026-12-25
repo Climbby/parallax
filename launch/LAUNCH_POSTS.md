@@ -157,9 +157,9 @@ Squeeze through gaps, break crystal with speed, hide from eyes by putting them o
 - Scrollbars: off
 - Price: free
 
-**Known issue, fix before uploading:** "Share link" builds the URL from the page it runs on (`src/editor/codec.ts`), so on itch.io it points at itch's embed host, not parallax.guessitgame.me.
+**Share links:** on itch.io they point to parallax.guessitgame.me (fixed in `b8170ed`).
 
-**Test on the draft page before publishing:** community hub loading and publishing, and the report button (its server may refuse the itch.io origin).
+**Test on the draft page before publishing:** community hub loading and publishing (the API accepts any origin), and the report button (itch.io isn't an allowed origin, so expect reports to be refused).
 
 ---
 
