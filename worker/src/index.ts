@@ -5,7 +5,8 @@
     every field when it decodes one, so here a code is only checked for size and shape.
   - There are no accounts. A device proves who it is with a random token it keeps, and only
     the token's SHA-256 is stored. Hashes are never sent back.
-  - Times are reported by the client, so records are trust-based.
+  - Times are reported by the client, so records are trust-based. Impossible numbers are refused.
+  - Writes are rate limited per IP. Only the IP's SHA-256 is stored, and only until its window ends.
 */
 
 // ---------------------------------------------------------------- Runtime types
@@ -94,13 +95,24 @@ const MAX_TAG = 24;
 const MAX_QUERY = 64;
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 30;
-const MAX_TIME = 86_400;
-const MAX_ACTIONS = 1_000_000;
+const MIN_TIME = 0.3;
+const MAX_TIME = 36_000;
+const MIN_ACTIONS = 1;
+const MAX_ACTIONS = 50_000;
 const LEADERBOARD_SIZE = 10;
 const ID_LENGTH = 8;
 /** No 0/o or 1/l/i, so an id can be read aloud. */
 const ID_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 const ID_PATTERN = /^[a-z0-9]{8}$/;
+
+const MINUTE = 60_000;
+/** Per IP, across all levels. */
+const RATE_LIMITS = {
+  publish: { max: 5, windowMs: 60 * MINUTE },
+  play: { max: 120, windowMs: 10 * MINUTE },
+  clear: { max: 60, windowMs: 10 * MINUTE },
+  like: { max: 60, windowMs: 10 * MINUTE },
+};
 
 const CORS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -173,10 +185,10 @@ async function requiredTokenHash(value: unknown, field: string): Promise<string>
 const optionalTokenHash = async (value: string | null): Promise<string> => (isToken(value) ? sha256(value) : '');
 
 const isTime = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= MAX_TIME;
+  typeof value === 'number' && Number.isFinite(value) && value >= MIN_TIME && value <= MAX_TIME;
 
 const isActions = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_ACTIONS;
+  typeof value === 'number' && Number.isInteger(value) && value >= MIN_ACTIONS && value <= MAX_ACTIONS;
 
 const cleanTag = (value: unknown): string => cleanText(value, MAX_TAG).toLowerCase();
 
@@ -220,6 +232,40 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
     throw new HttpError(400, 'Body must be a JSON object');
   }
   return body as Record<string, unknown>;
+}
+
+// ---------------------------------------------------------------- Rate limiting
+
+/** Counts one request against `key`. Refused requests don't extend the window. */
+async function checkRateLimit(
+  db: D1Database,
+  key: string,
+  maxRequests: number,
+  windowMs: number,
+): Promise<{ allowed: boolean; retryAfterSec: number }> {
+  const now = Date.now();
+  // One transaction: expired rows go first, so an old bucket starts again at 1.
+  const [, counted] = await db.batch<{ count: number; reset_at: number }>([
+    db.prepare('DELETE FROM rate_limits WHERE reset_at <= ?').bind(now),
+    db
+      .prepare(
+        `INSERT INTO rate_limits (bucket, count, reset_at) VALUES (?, 1, ?)
+         ON CONFLICT (bucket) DO UPDATE SET count = count + 1
+         RETURNING count, reset_at`,
+      )
+      .bind(key, now + windowMs),
+  ]);
+  const { count, reset_at } = counted.results[0];
+  return { allowed: count <= maxRequests, retryAfterSec: Math.max(1, Math.ceil((reset_at - now) / 1000)) };
+}
+
+/** The 429 to send, or null if the caller is still within the limit. */
+async function rateLimited(env: Env, request: Request, action: keyof typeof RATE_LIMITS): Promise<Response | null> {
+  const ipHash = await sha256(request.headers.get('CF-Connecting-IP') ?? 'unknown');
+  const { max, windowMs } = RATE_LIMITS[action];
+  const { allowed, retryAfterSec } = await checkRateLimit(env.DB, `${action}:${ipHash}`, max, windowMs);
+  if (allowed) return null;
+  return json({ ok: false, error: 'rate_limited', retryAfterSec }, 429, { 'Retry-After': String(retryAfterSec) });
 }
 
 // ---------------------------------------------------------------- Queries
@@ -448,8 +494,8 @@ async function recordClear(env: Env, id: string, request: Request): Promise<Resp
   const playerHash = await requiredTokenHash(body.playerToken, 'playerToken');
   const playerName = requiredText(body.playerName, 'playerName', MAX_PLAYER);
   const { time, actions } = body;
-  if (!isTime(time)) throw new HttpError(400, 'time must be a positive number of seconds');
-  if (!isActions(actions)) throw new HttpError(400, 'actions must be a whole number, 0 or more');
+  if (!isTime(time)) throw new HttpError(400, `time must be ${MIN_TIME} to ${MAX_TIME} seconds`);
+  if (!isActions(actions)) throw new HttpError(400, `actions must be a whole number from ${MIN_ACTIONS} to ${MAX_ACTIONS}`);
   await requireLevel(env, id);
 
   const [, , record] = await env.DB.batch([
@@ -511,7 +557,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
 
   if (id === undefined) {
     if (method === 'GET') return listLevels(env, url.searchParams);
-    if (method === 'POST') return publishLevel(env, request);
+    if (method === 'POST') return (await rateLimited(env, request, 'publish')) ?? publishLevel(env, request);
     return methodNotAllowed('GET, POST');
   }
   if (!ID_PATTERN.test(id)) throw new HttpError(404, 'Level not found');
@@ -523,6 +569,8 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   }
   if (action !== 'play' && action !== 'clear' && action !== 'like') throw new HttpError(404, 'Not found');
   if (method !== 'POST') return methodNotAllowed('POST');
+  const refused = await rateLimited(env, request, action);
+  if (refused) return refused;
   if (action === 'play') return recordPlay(env, id);
   if (action === 'clear') return recordClear(env, id, request);
   return toggleLike(env, id, request);
