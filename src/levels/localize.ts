@@ -20,7 +20,11 @@ export const EN_LEVEL_TEXT: Record<string, LevelTextEntry> = {
     subtitle: 'Crystal only yields to speed',
     hints: ['FAR CURSOR = MORE SPEED', 'FASTER'],
   },
-  '1-4': { name: 'The Descent', subtitle: 'Falling is progress too', hints: ['GO AROUND THE WALLS', 'BUILD MOMENTUM ↓'] },
+  '1-4': {
+    name: 'The Descent',
+    subtitle: 'Falling is progress too',
+    hints: ['GO AROUND THE WALLS', 'BUILD MOMENTUM ↓', "SPIKES · DON'T TOUCH"],
+  },
   '1-5': {
     name: 'Catapult',
     subtitle: 'The slingshot doubles your next push',
@@ -31,9 +35,13 @@ export const EN_LEVEL_TEXT: Record<string, LevelTextEntry> = {
     subtitle: 'If it is on screen, it sees you',
     hints: ['IF YOU SEE IT, IT SEES YOU', 'STAY CLOSE TO KEEP IT OFF SCREEN'],
   },
-  '2-2': { name: 'Watched Corridor', subtitle: 'Three eyes, one corridor' },
+  '2-2': { name: 'Watched Corridor', subtitle: 'Three eyes, one corridor', hints: ['CHASM · ZOOM OUT TO CROSS'] },
   '2-3': { name: 'Ambush', subtitle: 'Show yourself only to strike', hints: ['PULL BACK, BREAK, HIDE'] },
-  '2-4': { name: 'Vertigo', subtitle: 'Two eyes, always falling', hints: ['NOW THEY LOOK SIDEWAYS'] },
+  '2-4': {
+    name: 'Vertigo',
+    subtitle: 'Two eyes, always falling',
+    hints: ['NOW THEY LOOK SIDEWAYS', 'FOG · BIG = BLIND'],
+  },
   '2-5': { name: 'The Patrol', subtitle: 'Go around without meeting its gaze', hints: ['IT SITS AT THE CENTER OF IT ALL'] },
   '3-1': { name: 'The Lock', subtitle: 'The key is inside the wall', hints: ['THERE IS A WORLD HERE ↓', 'ENTER'] },
   '3-2': { name: 'Twin Keys', subtitle: 'One below, one above', hints: ['↓', '↑'] },
@@ -58,7 +66,19 @@ export const EN_LEVEL_TEXT: Record<string, LevelTextEntry> = {
   sandbox: {
     name: 'Free Sandbox',
     subtitle: 'Try everything, no rush',
-    hints: ['CRYSTAL', 'SLINGSHOT', 'MICRO-LOCK ↑', 'ANCHORS', 'INVERTED ZONE', 'SLITS', 'EYE →', 'PORTAL'],
+    hints: [
+      'CRYSTAL',
+      'SLINGSHOT',
+      'MICRO-LOCK ↑',
+      'ANCHORS',
+      'INVERTED ZONE',
+      'SLITS',
+      'EYE →',
+      'PORTAL',
+      'CHASM',
+      'FOG',
+      'SPIKES',
+    ],
   },
 };
 
