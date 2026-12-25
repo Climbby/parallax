@@ -2,3 +2,4 @@ node_modules
 dist
 launch/*.zip
 launch/*.mp4
+.wrangler/
